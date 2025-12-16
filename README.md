@@ -19,15 +19,14 @@ Everything lives on the userstore at `/mnt/us` (the USB-visible drive).
 
 - **Photoframe runtime**: `/mnt/us/photoframe/`
 
-  - `photoframe.sh`: main event loop (listens to powerd events, schedules rtc wakeups)
+  - `photoframe.sh`: main event loop (listens to powerd events, rotates photos on timer)
+  - `config.sh`: configuration file (rotation interval, logging, pictures path)
   - `show.sh`: draws an image full-screen via FBInk
   - `random_file.sh`: chooses a random file from the pictures directory
   - `start.sh`: safe start wrapper (avoids duplicates; redirects daemon output)
-  - `stop.sh`: robust stop wrapper (kills orphan instances + listeners; clears wakealarm)
-  - `delta.txt`: update interval in seconds
-  - `NO_LOGGING`: when present, disables `photoframe.log` writes
-  - `photoframe.log`: high-signal runtime events (only if `NO_LOGGING` is absent)
-  - `photoframe.daemon.log`: stdout/stderr from the background daemon (prevents errors being “painted” by Scriptlets)
+  - `stop.sh`: robust stop wrapper (kills orphan instances + listeners)
+  - `photoframe.log`: runtime events (when `LOGGING=1` in config.sh)
+  - `photoframe.daemon.log`: stdout/stderr from the background daemon
 
 - **Pictures folder**: `/mnt/us/documents/pictures/`
 
@@ -76,7 +75,7 @@ scp -r /Users/carlos/playground/Kindle-Photo-Frame/photoframe/ root@kindle:/mnt/
 - **Copy your local pictures folder to the Kindle**: updates `/mnt/us/documents/pictures/` (what the frame displays).
 
 ```bash
-scp -r /Users/carlos/playground/Kindle-Photo-Frame/pictures/ root@kindle:/mnt/us/documents/pictures/
+scp -r /Users/carlos/playground/Kindle-Photo-Frame/pictures/ root@kindle:/mnt/us/documents/
 ```
 
 ## Day-to-day usage (no SSH)
@@ -89,42 +88,50 @@ From the Kindle UI (KUAL/Scriptlet):
 
 ## How it works (PW3 notes)
 
-On PW3/5.x, there are two real-world quirks we had to solve:
+On PW3/5.x, there are three quirks we had to solve:
 
-1. **First-sleep overwrite race with `blanket`**
+1. **RTC wakes don't work**
+
+- The original upstream approach used `lipc-set-prop -i com.lab126.powerd rtcWakeup` to schedule wake-from-sleep. This doesn't work on PW3/5.x firmware ([MobileRead thread](https://www.mobileread.com/forums/showthread.php?t=235821)).
+- Fix: Instead, we use `lipc-wait-event -s $DELTA` (timeout). The Kindle stays in light sleep during screensaver mode, so processes can still run. When the timeout expires, we rotate the image.
+
+2. **First-sleep overwrite race with `blanket`**
 
 - The system screensaver service (`blanket`) may paint a stock screensaver image _after_ `goingToScreenSaver`.
-- Fix: on `goingToScreenSaver`, we draw the same chosen photo multiple times with backoff (0s, +1s, +3s) so our final draw “wins”.
+- Fix: on `goingToScreenSaver`, we draw the photo multiple times with backoff (0s, +1s, +3s) so our final draw "wins".
 
-2. **Wake → “blank white screen” instead of Home**
+3. **Wake → "blank white screen" instead of Home**
 
-- After drawing the screensaver via FBInk, waking the Kindle could land on a blank UI (status bar only), especially when launched from Scriptlets.
-- Fix: when the device leaves screensaver (`outOfScreenSaver` / `exitingScreenSaver` on PW3), we force the Home booklet to the foreground:
+- After drawing via FBInk, waking the Kindle could land on a blank UI (status bar only).
+- Fix: on `outOfScreenSaver`, we force the Home booklet to the foreground:
   - `lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home`
 
 ## Configuration
 
-### Pictures directory
+All settings are in `/mnt/us/photoframe/config.sh`:
 
-- `/mnt/us/documents/pictures`
+```sh
+# Logging: 1 = enabled, 0 = disabled
+LOGGING=1
 
-### Update interval (rotation frequency)
+# Rotation interval in seconds (default: 86400 = 24 hours)
+DELTA=86400
 
-The interval is stored in:
+# Pictures directory
+PICTURE_DIR="/mnt/us/documents/pictures"
+```
 
-- `/mnt/us/photoframe/delta.txt` (seconds)
-
-Examples:
+### Common intervals
 
 - `300` = 5 minutes
 - `3600` = 1 hour
-- `86400` = 1 day
+- `86400` = 24 hours (default)
 
 ### Logging
 
-- Logging is enabled when `/mnt/us/photoframe/NO_LOGGING` is **absent**.
-- Relevant events go to `/mnt/us/photoframe/photoframe.log`.
-- Daemon stdout/stderr always goes to `/mnt/us/photoframe/photoframe.daemon.log` (so errors don’t appear on-screen).
+- Set `LOGGING=1` in config.sh to enable, `LOGGING=0` to disable.
+- Logs go to `/mnt/us/photoframe/photoframe.log`.
+- Daemon stdout/stderr goes to `/mnt/us/photoframe/photoframe.daemon.log`.
 
 ## Debug / troubleshooting quick commands
 
@@ -132,7 +139,7 @@ Examples:
 ssh kindle "ps aux | grep '[p]hotoframe.sh' || true"
 ssh kindle "tail -80 /mnt/us/photoframe/photoframe.log"
 ssh kindle "tail -80 /mnt/us/photoframe/photoframe.daemon.log"
-ssh kindle "cat /sys/class/rtc/rtc0/wakealarm"
+ssh kindle "cat /mnt/us/photoframe/config.sh"
 ```
 
 ## FBInk (display rendering)
@@ -158,7 +165,7 @@ FBInk is by NiLuJe: [NiLuJe/FBInk](https://github.com/NiLuJe/FBInk).
 
 ## (Historical) Upstream notes
 
-The remainder of the original upstream README is kept below for reference/provenance.
+The remainder of the original upstream README is kept below for reference/provenance. Note: the original implementation used RTC wakes which worked on Kindle 4 but **do not work on PW3/5.x firmware**.
 
 ### Jailbreak
 
@@ -216,13 +223,10 @@ I load and delete pictures using the USB connection.
 
 Any change made to the content of the `picture` directory is effective at the next picture update, as the script checks the content of the directory every time it changes the picture.
 
-### Update frequency
+### Update frequency (historical)
 
-The time interval of update is stored it in the [`photoframe/delta.txt`](photoframe/delta.txt) file.
-It is a plain text file with the value is expressed in seconds.
+The original implementation stored the interval in `delta.txt`. This repo now uses `config.sh` instead.
 
-### Logging
+### Logging (historical)
 
-I defined a minimal logging, that is enabled by deleting the [`photoframe/NO_LOGGING`](photoframe/NO_LOGGING) file.
-Relevant events are logged in [`photoframe/photoframe.log`](photoframe/photoframe.log).
-I create an empty `photoframe/NO_LOGGING` file to disable logging.
+The original implementation used a `NO_LOGGING` file. This repo now uses a `LOGGING` flag in `config.sh`.
