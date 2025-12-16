@@ -229,4 +229,4 @@ The original implementation stored the interval in `delta.txt`. This repo now us
 
 ### Logging (historical)
 
-The original implementation used a `NO_LOGGING` file. This repo now uses a `LOGGING` flag in `config.sh`.
+Logging is controlled by `LOGGING` in `config.sh` (there is no `NO_LOGGING` override).

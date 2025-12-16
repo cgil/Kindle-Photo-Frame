@@ -1,6 +1,11 @@
 #!/bin/sh
-BASE_DIR=$(dirname $0)
+BASE_DIR=$(dirname "$0")
 PID_FILE=$BASE_DIR/pidfile
+
+# Best-effort: clear any sleep inhibitors we may have set.
+lipc-set-prop -i com.lab126.powerd preventAutoSuspend 0 2>/dev/null || true
+lipc-set-prop -i com.lab126.powerd preventSuspend 0 2>/dev/null || true
+lipc-set-prop -i com.lab126.powerd preventSleep 0 2>/dev/null || true
 
 # Kill ALL photoframe.sh processes (handles orphaned instances)
 KILLED=0

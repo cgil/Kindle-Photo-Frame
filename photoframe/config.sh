@@ -5,7 +5,8 @@
 LOGGING=0
 
 # Rotation interval in seconds (default: 86400 = 24 hours)
-DELTA=21600
+# 1 hour = 3600, 8 hours = 28800, 12 hours = 43200, 24 hours = 86400
+DELTA=3600
 
 # Pictures directory
 PICTURE_DIR="/mnt/us/documents/pictures"

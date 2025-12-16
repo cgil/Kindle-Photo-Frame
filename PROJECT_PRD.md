@@ -245,7 +245,7 @@ Your job is to **adapt, not reinvent**, and deliver a clean, stable photo frame 
   - `show.sh` - FBInk rendering with battery indicator
   - `random_file.sh` - image selection logic
   - `delta.txt` - update interval (currently 97200 seconds = 27 hours)
-  - Logging infrastructure with `NO_LOGGING` toggle
+  - Logging controlled via `config.sh` (`LOGGING=1|0`)
 
 ### Current State Assessment
 
@@ -300,13 +300,9 @@ ssh root@kindle "mkdir -p /mnt/us/documents/pictures"
    - Use USB connection or scp
    - Recommended: 800px on longest side for performance
 
-4. Enable logging for testing:
+4. Enable logging for testing: set `LOGGING=1` in `/mnt/us/photoframe/config.sh`.
 
-```bash
-ssh root@kindle "rm /mnt/us/photoframe/NO_LOGGING"
-```
-
-5. Set short test interval (5 minutes = 300 seconds):
+5. Set short test interval (5 minutes = 300 seconds) in `config.sh` (`DELTA=300`):
 
 ```bash
 echo "300" > photoframe/delta.txt
@@ -786,11 +782,7 @@ Before starting, verify:
    - Update config to desired interval (e.g., 97200 seconds = 27 hours)
    - Deploy updated config
 
-2. **Disable logging for production:**
-
-   ```bash
-   ssh root@kindle "touch /mnt/us/photoframe/NO_LOGGING"
-   ```
+2. **Disable logging for production:** set `LOGGING=0` in `/mnt/us/photoframe/config.sh`.
 
 3. **Restart photoframe:**
 
@@ -898,7 +890,7 @@ Mark each item as you achieve it:
 - ✅ `listen.sh` - Event listener utility
 - ✅ `status.sh` - Basic status check (needs enhancement)
 - ✅ `delta.txt` - Interval config (to be replaced by config.txt)
-- ✅ `NO_LOGGING` - Logging toggle flag
+- ✅ `config.sh` - Centralized config (including logging flag)
 
 **Files to create:**
 

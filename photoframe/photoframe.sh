@@ -1,6 +1,6 @@
 #!/bin/sh
 
-BASE_DIR=$(dirname $0)
+BASE_DIR=$(dirname "$0")
 LOG_FILE=$BASE_DIR/photoframe.log
 PID_FILE=$BASE_DIR/pidfile
 
@@ -12,9 +12,109 @@ PID_FILE=$BASE_DIR/pidfile
 [ -z "$DELTA" ] && DELTA=86400
 [ -z "$PICTURE_DIR" ] && PICTURE_DIR="/mnt/us/documents/pictures"
 
+# Deep-sleep photoframe defaults (intentionally not configurable; "just works").
+RTC_DEVICE=""
+DEEP_RESUME_SETTLE_S=1
+DEEP_RENDER_DEFER_US=5000000
+DEEP_POST_DRAW_SLEEP_S=2
+
 log()
 {
 	[ "$LOGGING" = "1" ] && echo "[$$] $(date): $1" >> $LOG_FILE
+}
+
+current_time()
+{
+	date +%s
+}
+
+rtc_wakealarm_path()
+{
+	echo "/sys/class/rtc/rtc${RTC_DEVICE}/wakealarm"
+}
+
+clear_wakealarm()
+{
+	[ -n "$RTC_DEVICE" ] || return 0
+	wa=$(rtc_wakealarm_path)
+	echo 0 > "$wa" 2>/dev/null || true
+}
+
+set_wakealarm_after()
+{
+	# $1 = seconds from now
+	[ -n "$RTC_DEVICE" ] || return 1
+	wa=$(rtc_wakealarm_path)
+	now=$(current_time)
+	end=$((now + $1))
+	echo 0 > "$wa" 2>/dev/null || true
+	echo "$end" > "$wa" 2>/dev/null || true
+
+	# Best-effort verification
+	got=$(cat "$wa" 2>/dev/null || echo "")
+	if [ "x$got" = "x$end" ]; then
+		log "wakealarm set rtc${RTC_DEVICE}=${end} (in ${1}s)"
+		return 0
+	fi
+
+	log "wakealarm set failed rtc${RTC_DEVICE} wanted=${end} got=${got}"
+	return 1
+}
+
+suspend_to_mem()
+{
+	# Deep suspend. Returns when the device resumes (either via wakealarm or user).
+	# Note: requires root (which we have).
+	echo "mem" > /sys/power/state 2>/dev/null
+}
+
+powerd_set_int()
+{
+	# $1 = property, $2 = int value
+	lipc-set-prop -i com.lab126.powerd "$1" "$2" 2>/dev/null
+}
+
+defer_suspend()
+{
+	# $1 = value (firmware-dependent units; commonly microseconds)
+	lipc-set-prop -i com.lab126.powerd deferSuspend "$1" 2>/dev/null || true
+}
+
+render_inhibit()
+{
+	# Stronger than deferSuspend on some firmwares: explicitly inhibit suspend during rendering.
+	# $1 = 1 enable, 0 disable
+	if [ "$1" = "1" ]; then
+		powerd_set_int preventAutoSuspend 1 || true
+		powerd_set_int preventSuspend 1 || true
+		powerd_set_int preventSleep 1 || true
+	else
+		powerd_set_int preventAutoSuspend 0 || true
+		powerd_set_int preventSuspend 0 || true
+		powerd_set_int preventSleep 0 || true
+	fi
+}
+
+set_deep_sleep_inhibit()
+{
+	# Best-effort across firmwares: try a few known-ish knobs.
+	# When enabled, keeps the Kindle from progressing from screensaver -> deep suspend,
+	# so our userspace timer-based rotation keeps working.
+	# Legacy shim: deep-sleep-only implementation now.
+	# Keep this function as a no-op for compatibility with older flow.
+	return 0
+}
+
+detect_rtc_device()
+{
+	for n in 0 1 2 3; do
+		wa="/sys/class/rtc/rtc${n}/wakealarm"
+		if [ -e "$wa" ]; then
+			cat "$wa" >/dev/null 2>&1 && { RTC_DEVICE="$n"; log "using rtc${RTC_DEVICE} wakealarm"; return 0; }
+		fi
+	done
+	log "ERROR: could not find usable rtc wakealarm (deep sleep rotation may not work)"
+	return 1
 }
 
 if [ -f $PID_FILE ]; then
@@ -46,7 +146,10 @@ changescreensaver_with_backoff()
 {
 	# On PW3/5.x, blanket paints the stock screensaver after goingToScreenSaver.
 	# We redraw multiple times with backoff to ensure our image is the last thing painted.
-	(
+	# $1: "sync" or "async" (default async for legacy behavior)
+	MODE="${1:-async}"
+	_runner()
+	{
 		PICTURE_FILE="$PICTURE_DIR/$($BASE_DIR/random_file.sh "$PICTURE_DIR")"
 		log "changescreensaver_with_backoff $PICTURE_FILE"
 		if [ -z "$PICTURE_FILE" ] || [ ! -f "$PICTURE_FILE" ]; then
@@ -82,7 +185,15 @@ changescreensaver_with_backoff()
 		draw_if_screensaver || exit 0
 
 		log "backoff redraws complete"
-	) &
+	}
+
+	# In deep sleep mode, we MUST render synchronously; background rendering can be interrupted by suspend,
+	# resulting in partially drawn images.
+	if [ "$MODE" = "sync" ]; then
+		_runner
+	else
+		(_runner) &
+	fi
 }
 
 force_home()
@@ -109,21 +220,60 @@ get_delta()
 
 IN_SCREENSAVER=0
 
+deep_sleep_loop()
+{
+	# Assumes we've just entered screensaver and already drew the first image.
+	# We'll schedule a kernel RTC wake, suspend deeply, and on resume draw a new image
+	# if we're still in screensaver mode.
+	while [ "$IN_SCREENSAVER" = "1" ]; do
+		DELTA=$(get_delta)
+		log "deep: scheduling next wake in ${DELTA}s"
+		if ! set_wakealarm_after "$DELTA"; then
+			log "deep: wakealarm failed; skipping suspend and retrying later"
+			sleep "$DELTA"
+			continue
+		fi
+
+		log "deep: suspending to mem"
+		suspend_to_mem || true
+		log "deep: resumed"
+
+		# Give the UI/framebuffer a moment to settle and keep powerd from immediately suspending
+		# while FBInk is drawing (common cause of partially rendered images).
+		defer_suspend "$DEEP_RENDER_DEFER_US"
+		sleep "$DEEP_RESUME_SETTLE_S"
+
+		# If the user woke the device, we should stop rotating & clear the wakealarm.
+		POWERD_STATE=$(lipc-get-prop -s com.lab126.powerd state 2>/dev/null)
+		case "$POWERD_STATE" in
+			screenSaver*|readyToSuspend*|suspend*)
+				log "deep: still in screensaver (state=$POWERD_STATE) -> rotate"
+				defer_suspend "$DEEP_RENDER_DEFER_US"
+				render_inhibit 1
+				# After the initial screensaver entry, we don't need the blanket backoff redraws.
+				# In deep mode, extra redraw attempts can get interrupted and become the final (partial) paint.
+				changescreensaver
+				# Give the e-ink refresh time to complete before we suspend again.
+				sleep "$DEEP_POST_DRAW_SLEEP_S"
+				render_inhibit 0
+				;;
+			*)
+				log "deep: left screensaver (state=$POWERD_STATE) -> stop deep loop"
+				IN_SCREENSAVER=0
+				clear_wakealarm
+				force_home
+				;;
+		esac
+	done
+}
+
+detect_rtc_device || true
+
 while true; do
 	DELTA=$(get_delta)
-
-	if [ "$IN_SCREENSAVER" = "1" ]; then
-		# We're in screensaver mode - wait with timeout for rotation
-		# No -m flag: wait for ONE event or timeout, then return
-		log "waiting ${DELTA}s for next rotation (or event)"
-		event=$(lipc-wait-event -s $DELTA com.lab126.powerd goingToScreenSaver,outOfScreenSaver 2>&1)
-		exit_code=$?
-	else
-		# We're active - just wait for screensaver event (no timeout)
-		log "waiting for screensaver event"
-		event=$(lipc-wait-event com.lab126.powerd goingToScreenSaver,outOfScreenSaver 2>&1)
-		exit_code=$?
-	fi
+	log "deep: waiting for screensaver event"
+	event=$(lipc-wait-event com.lab126.powerd goingToScreenSaver,outOfScreenSaver 2>&1)
+	exit_code=$?
 
 	log "event='$event' exit=$exit_code"
 
@@ -131,28 +281,21 @@ while true; do
 		*goingToScreenSaver*)
 			log "-> goingToScreenSaver"
 			IN_SCREENSAVER=1
-			changescreensaver_with_backoff
+			defer_suspend "$DEEP_RENDER_DEFER_US"
+			render_inhibit 1
+			changescreensaver_with_backoff sync
+			sleep "$DEEP_POST_DRAW_SLEEP_S"
+			render_inhibit 0
+			# Deep sleep loop blocks until the user wakes the device.
+			deep_sleep_loop
 			;;
 		*outOfScreenSaver*)
 			log "-> outOfScreenSaver"
 			IN_SCREENSAVER=0
+			clear_wakealarm
 			force_home
 			;;
 		*)
-			# Timeout expired or unknown event - rotate if still in screensaver
-			POWERD_STATE=`lipc-get-prop -s com.lab126.powerd state 2>/dev/null`
-			# Treat screenSaver, readyToSuspend, suspended as "still sleeping"
-			case "$POWERD_STATE" in
-				screenSaver*|readyToSuspend*|suspend*)
-					log "-> timeout rotation (state=$POWERD_STATE)"
-					# Simple single draw - no backoff needed, blanket isn't racing us here
-					changescreensaver
-					;;
-				*)
-					log "-> not in screensaver (state=$POWERD_STATE)"
-					IN_SCREENSAVER=0
-					;;
-			esac
 			;;
 	esac
 done

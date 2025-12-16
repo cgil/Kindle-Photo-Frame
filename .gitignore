@@ -1,0 +1,13 @@
+# Photos / local assets (never commit)
+pictures/
+pictures-tmp/
+pictures-wait/
+
+# Runtime logs / pidfiles (never commit)
+photoframe/*.log
+photoframe/pidfile
+photoframe/*.daemon.log
+photoframe/fbink.log
+
+# macOS junk
+.DS_Store
