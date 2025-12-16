@@ -1,3 +1,0 @@
-# Local photos should never be committed.
-/pictures/**
-!/pictures/.gitkeep
