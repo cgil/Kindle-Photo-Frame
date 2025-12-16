@@ -32,13 +32,47 @@ changescreensaver()
 	$BASE_DIR/show.sh "$PICTURE_FILE"
 }
 
-wakeup()
+changescreensaver_with_backoff()
 {
-	POWERD_STATE=$(lipc-get-prop -s com.lab126.powerd state)
-	log "wakeup: $POWERD_STATE"
-	if [ "$POWERD_STATE" == "screenSaver" ] || [ "POWERD_STATES" == "suspended" ] ; then
-	  changescreensaver
-	fi
+	# On PW3/5.x, blanket paints the stock screensaver after goingToScreenSaver.
+	# We redraw multiple times with backoff to ensure our image is the last thing painted.
+	(
+		PICTURE_FILE="$PICTURE_DIR/$($BASE_DIR/random_file.sh "$PICTURE_DIR")"
+		log "changescreensaver_with_backoff $PICTURE_FILE"
+
+		draw_if_screensaver()
+		{
+			st=$(lipc-get-prop -s com.lab126.powerd state)
+			if [ "$st" != "screenSaver" ]; then
+				log "skip draw (state=$st)"
+				return 1
+			fi
+			$BASE_DIR/show.sh "$PICTURE_FILE"
+			return 0
+		}
+
+		# First draw: immediate (only if still in screensaver)
+		draw_if_screensaver || exit 0
+
+		# Second draw: after 1 second
+		sleep 1
+		draw_if_screensaver || exit 0
+
+		# Third draw: after 2 more seconds (3s total)
+		sleep 2
+		draw_if_screensaver || exit 0
+
+		log "backoff redraws complete"
+	) &
+}
+
+force_home()
+{
+	# Best effort: ask appmgrd to bring Home to foreground (forces a repaint).
+	log "force_home"
+	lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home 2>/dev/null \
+		|| lipc-send-event com.lab126.appmgrd start app://com.lab126.booklet.home 2>/dev/null \
+		|| true
 }
 
 setwakeup()
@@ -48,13 +82,20 @@ setwakeup()
 	log "setwakeup $DELTA"
 }
 
-lipc-wait-event -m com.lab126.powerd goingToScreenSaver,resuming,readyToSuspend | while read event; do
+# Event names & ordering vary across Kindle models/firmware.
+# We only log the high-signal events we actually act on.
+lipc-wait-event -m com.lab126.powerd "*" | while IFS= read -r event; do
 	case "$event" in
 		goingToScreenSaver*)
-			changescreensaver;;
-		resuming*)
-			wakeup;;
-		readyToSuspend*)
+			log "event=goingToScreenSaver"
+			changescreensaver_with_backoff;;
+		# On PW3, these fire when the user wakes the device (leaving screensaver).
+		outOfScreenSaver*|exitingScreenSaver*)
+			log "event=leaving_screensaver"
+			force_home;;
+		# Different firmwares use different suspend event names.
+		readyToSuspend*|suspending*|goingToSuspend*)
+			log "event=readyToSuspend"
 			setwakeup;;
 	esac
 done;

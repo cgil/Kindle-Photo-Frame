@@ -1,160 +1,184 @@
-# Kindle Photoframe
+# Kindle Photo Frame (PW3) — Ops & Maintenance Guide
 
-[*Andrea Esuli*](https://esuli.it)
+This repo is a fork of `aesuli/Kindle-Photo-Frame`, adapted to run reliably on a **Kindle Paperwhite 3 (7th gen)** on **5.x firmware** as a low-power e-ink photo frame.
+
+The goal of this README is not “how it worked upstream on a Kindle 4”, but **how _this_ repo is laid out and how to operate it in the future when we’ve forgotten everything**.
 
 <img src="photoframe.jpg" alt="Photoframe" width="30%" height="auto">
-
-I have implemented a Photoframe function for my Kindle 4 (also known as the no touch version):
-* Shows a random picture from those stored in a directory on the Kindle.
-* Changes the picture at a given time interval, without manual intervention.
-* Works with jpeg and png images, no image preprocessing required.
-
-One goal was the maximization of the battery life:
-* No active wifi connection is required. 
-* Kindle wakes up automatically only to change the picture it shows, otherwise it stays in deep sleep.
 
 ## DISCLAIMER
 
 Please note that this repository is for informational purposes only.
-I take no responsibility for any broken/bricked devices if you try to replicate the activity reported here. 
-If you choose to jailbreak your devices and install custom software on them it is your sole responsibility for any damages caused which are but not limited to, restricted access to cloud services, device instability, voiding warranties, and device inoperability. 
+I take no responsibility for any broken/bricked devices if you try to replicate the activity reported here.
+If you choose to jailbreak your devices and install custom software on them it is your sole responsibility for any damages caused which are but not limited to, restricted access to cloud services, device instability, voiding warranties, and device inoperability.
 If you replicate any of the actions reported in this repository you are doing it at your own risk.
 
-## Installation
+## TL;DR (What’s installed where on the Kindle)
 
-### Jailbreak
+Everything lives on the userstore at `/mnt/us` (the USB-visible drive).
 
-Running a photoframe software on the the Kindle required to jailbreak it (please read the [DISCLAIMER](#DISCLAIMER) again) and ssh access. I followed [the steps reported here](https://gist.github.com/estysdesu/c90478aac75b732820be6720254aeda7), which are mainly based on [this wiki page](https://wiki.mobileread.com/wiki/Kindle4NTHacking). The part on recovering the root password using [this website](https://www.sven.de/kindle/) was a key information the get ssh/scp access to the device.
+- **Photoframe runtime**: `/mnt/us/photoframe/`
 
-### FBInk
+  - `photoframe.sh`: main event loop (listens to powerd events, schedules rtc wakeups)
+  - `show.sh`: draws an image full-screen via FBInk
+  - `random_file.sh`: chooses a random file from the pictures directory
+  - `start.sh`: safe start wrapper (avoids duplicates; redirects daemon output)
+  - `stop.sh`: robust stop wrapper (kills orphan instances + listeners; clears wakealarm)
+  - `delta.txt`: update interval in seconds
+  - `NO_LOGGING`: when present, disables `photoframe.log` writes
+  - `photoframe.log`: high-signal runtime events (only if `NO_LOGGING` is absent)
+  - `photoframe.daemon.log`: stdout/stderr from the background daemon (prevents errors being “painted” by Scriptlets)
 
-The key element of the photoframe is [NiLuJe's FBInk tool](https://github.com/NiLuJe/FBInk), which is able to show almost any image on the eink display. Great work!
+- **Pictures folder**: `/mnt/us/documents/pictures/`
 
-I [downloaded the FBInk binaries for Kindle here](https://www.mobileread.com/forums/showthread.php?t=299620). 
-Using scp I created a `fbink` subdirectory in the `/mnt/us/` directory on the Kindle.
-I copied the content of the zip file in that `fbink` directory.
-From a ssh console I created a symlink to the executables in the `/usr/local/bin` directory:
+  - Add/remove images here (USB or scp). Changes take effect on next rotation.
 
-```
-cd /usr/local/bin
-mntroot rw
-ln -s /mnt/us/fbink/K3/bin/fbink fbink
-ln -s /mnt/us/fbink/K3/bin/fbdepth fbdepth
-mntroot ro
-```
+- **Scriptlet / KUAL entry** (recommended single toggle):
+  - `/mnt/us/documents/Toggle Photoframe.sh`
 
-### Photoframe scripts
+## Host SSH setup (“ssh kindle”)
 
-The photoframe application is just a bunch of shell scripts that:
-* listens for the "going to sleep" event
-* selects a random picture from the `picture` folder
-* shows it using FBInk
-* sets a RTC wakeup using for a given time interval
+We typically connect via `usbnetwork` or Wi‑Fi SSH. On the Kindle, keys usually live at:
 
-Whenever the Kindle wakes up, the script checks if it is caused by the RTC or not:
-* if so, it triggers a picture update following the steps listed before
-* if not, it means that the wakeup come from a human action and no action is taken
+- `/mnt/us/usbnet/etc/authorized_keys`
 
-I copied the [`photoframe`](photoframe) directory of this repository in the `/mnt/us` directory of the Kindle.
+On your computer, add an SSH config entry so you can just run `ssh kindle`:
 
-### Picture folder
-
-I created a `picture` folder in the `/mnt/us/documents` directory:
-
-```
-cd /mnt/us/documents
-mkdir pictures
+```sshconfig
+Host kindle
+  HostName 192.168.15.244
+  User root
+  IdentityFile ~/.ssh/id_ed25519
+  IdentitiesOnly yes
 ```
 
-The pictures to be shown by Photoframe must be put here.
+Adjust `HostName` to your Kindle IP (USB networking often uses `192.168.15.244`).
 
-FBInk is able to show most of jpeg and png images. 
-No preprocessing is required, yet I scale down large images to have a longer side of 800 pixel, to reduce the time required to load the image.
+## Installation / Deploy (from this repo to the Kindle)
 
-Note that the path `/mnt/us/documents` corresponds to the root directory of the Kindle drive shown when connecting it to the computer. 
-I load and delete pictures using the USB connection.
+Copy the photoframe folder to `/mnt/us` and install the Toggle Scriptlet:
 
-Any change made to the content of the `picture` directory is effective at the next picture update, as the script checks the content of the directory every time it changes the picture.
+```bash
+scp -r /Users/carlos/playground/Kindle-Photo-Frame/photoframe root@kindle:/mnt/us/
+scp "/Users/carlos/playground/Kindle-Photo-Frame/Toggle Photoframe.sh" root@kindle:"/mnt/us/documents/Toggle Photoframe.sh"
+ssh root@kindle "chmod +x /mnt/us/photoframe/*.sh '/mnt/us/documents/Toggle Photoframe.sh'"
+ssh root@kindle "mkdir -p /mnt/us/documents/pictures"
+```
 
-### Update frequency
+If you’ve set up your SSH alias (see above), the same commands become:
 
-The time interval of update is stored it in the [`photoframe/delta.txt`](photoframe/delta.txt) file.
-It is a plain text file with the value is expressed in seconds.
+```bash
+scp -r /Users/carlos/playground/Kindle-Photo-Frame/photoframe kindle:/mnt/us/
+scp "/Users/carlos/playground/Kindle-Photo-Frame/Toggle Photoframe.sh" kindle:"/mnt/us/documents/Toggle Photoframe.sh"
+ssh kindle "chmod +x /mnt/us/photoframe/*.sh '/mnt/us/documents/Toggle Photoframe.sh'"
+ssh kindle "mkdir -p /mnt/us/documents/pictures"
+```
+
+## How to start/stop Photoframe (the two supported ways)
+
+### 1) From the Kindle UI (recommended: Toggle Scriptlet)
+
+Install location:
+
+- `/mnt/us/documents/Toggle Photoframe.sh`
+
+Usage:
+
+- Run **“Toggle Photoframe”**:
+  - If photoframe is stopped → it starts, returns to Home, then sleeps after ~1s so a photo shows immediately.
+  - If photoframe is running → it stops and returns to Home.
+
+### 2) Via SSH (manual start/stop)
+
+Start:
+
+```bash
+ssh kindle "/mnt/us/photoframe/start.sh"
+```
+
+Stop:
+
+```bash
+ssh kindle "/mnt/us/photoframe/stop.sh"
+```
+
+Check if it’s running:
+
+```bash
+ssh kindle "cat /mnt/us/photoframe/pidfile 2>/dev/null; ps aux | grep '[p]hotoframe.sh' || true"
+```
+
+### Notes on “sleeping” after start
+
+- When you start via the **Toggle Scriptlet**, it auto-sleeps after ~1s so you immediately see a photo.
+- When you start via **SSH**, `start.sh` will **not** auto-sleep unless you create:
+  - `/mnt/us/photoframe/AUTO_SLEEP`
+
+## How it works (PW3 notes)
+
+On PW3/5.x, there are two real-world quirks we had to solve:
+
+1. **First-sleep overwrite race with `blanket`**
+
+- The system screensaver service (`blanket`) may paint a stock screensaver image _after_ `goingToScreenSaver`.
+- Fix: on `goingToScreenSaver`, we draw the same chosen photo multiple times with backoff (0s, +1s, +3s) so our final draw “wins”.
+
+2. **Wake → “blank white screen” instead of Home**
+
+- After drawing the screensaver via FBInk, waking the Kindle could land on a blank UI (status bar only), especially when launched from Scriptlets.
+- Fix: when the device leaves screensaver (`outOfScreenSaver` / `exitingScreenSaver` on PW3), we force the Home booklet to the foreground:
+  - `lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home`
+
+## Configuration
+
+### Pictures directory
+
+- `/mnt/us/documents/pictures`
+
+### Update interval (rotation frequency)
+
+The interval is stored in:
+
+- `/mnt/us/photoframe/delta.txt` (seconds)
+
+Examples:
+
+- `300` = 5 minutes
+- `3600` = 1 hour
+- `86400` = 1 day
 
 ### Logging
 
-I defined a minimal logging, that is enabled by deleting the [`photoframe/NO_LOGGING`](photoframe/NO_LOGGING) file.
-Relevant events are logged in [`photoframe/photoframe.log`](photoframe/photoframe.log).
-I create an empty `photoframe/NO_LOGGING` file to disable logging.
+- Logging is enabled when `/mnt/us/photoframe/NO_LOGGING` is **absent**.
+- Relevant events go to `/mnt/us/photoframe/photoframe.log`.
+- Daemon stdout/stderr always goes to `/mnt/us/photoframe/photoframe.daemon.log` (so errors don’t appear on-screen).
 
-### Running
+## Debug / troubleshooting quick commands
 
-From a ssh console, I start the `photoframe.sh` script in background:
-
-```
-cd /mnt/us/photoframe
-./photoframe.sh &
-exit
-```
-
-Now whenever the Kindle goes to sleep it shows a random picture from the ones in the `picture` directory, and it changes them with the frequency stated in the `delta.txt` file.
-
-### Autostart
-
-To have photoframe.sh to automatically running every time the Kindle boots, the script `/etc/init.d/boot_finished` must be modified:
-```
-cd /etc/init.d
-mntroot rw
-nano /etc/init.d/boot_finished
-mntroot ro
+```bash
+ssh kindle "ps aux | grep '[p]hotoframe.sh' || true"
+ssh kindle "tail -80 /mnt/us/photoframe/photoframe.log"
+ssh kindle "tail -80 /mnt/us/photoframe/photoframe.daemon.log"
+ssh kindle "cat /sys/class/rtc/rtc0/wakealarm"
 ```
 
-modify the function `after_framework_start()` in the `boot_finished` file by adding the line in the end that starts `photoframe.sh`:
+## FBInk (display rendering)
 
-```
-after_framework_start() {
+This project assumes FBInk is available at:
 
-    _t_fw=$(sed -e 's/ .*/000/ ; s/\.\(...\).*/\1/' < /proc/uptime )
-    msg "time=$_t_fw:boot time after framework starts, in milliseconds" I "fwboot"
+- `/usr/local/bin/fbink`
 
-    # originally /usr/sbin/loginfo is in /etc/rcS.d/S20syslog-ng
-    # but fail to run since dbus/lipc is not ready yet
-    /usr/sbin/loginfo essentials --force
+`show.sh` uses FBInk to draw the current image full screen.
 
-    # Make sure we're not in screensaver on system startup
-    lipc-set-prop ${_POWERD_TARGET} ${_POWERD_WAKEUP_PROP} 1
+## Autostart (optional; advanced)
 
-    # Move setting the governor here
-    /etc/init.d/ckimage start
-    /etc/init.d/governor start
-    ${TINYROT} --force
+Upstream suggests modifying `/etc/init.d/boot_finished` to autostart on boot.
+This still works on many devices, but it touches the rootfs (riskier). Treat this as optional and do it only once everything else is stable.
 
-    sleep 1
+## Credits / Upstream
 
-    if [ -e /mnt/us/ENABLE_AUTOTEST ]; then
-        if [ -e /test/unit_tests/stal/stal ]; then
-            /test/unit_tests/stal/stal &
-        fi
-    fi
+Original project and concept by [Andrea Esuli](https://esuli.it). The upstream README described the original Kindle 4 implementation and the general event-driven approach.
 
-    # This is the line to be added to have photoframe starting automatically on boot.
-    /mnt/us/photoframe/photoframe.sh &
+FBInk is by NiLuJe: [NiLuJe/FBInk](https://github.com/NiLuJe/FBInk).
 
-    return 0
-}
-```
-
-## 3D-printed frame
-
-<img src="kindle_frame.jpg" alt="3D-printed frame" width="30%" height="auto">
-<img src="kindle_cad.jpg" alt="CAD" width="30%" height="auto">
-
-I modeled a frame for the Kindle, then 3D-printed and glued it.
-
-It blends very well with the other "real" frames on my wall.
-
-[STL files to be printed](stl)
-
-## License
-
-[License](COPYING)
+Upstream fork reference: `https://github.com/aesuli/Kindle-Photo-Frame`
