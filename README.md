@@ -72,11 +72,41 @@ ssh root@kindle "mkdir -p /mnt/us/documents/pictures"
 scp -r /Users/carlos/playground/Kindle-Photo-Frame/photoframe/ root@kindle:/mnt/us/
 ```
 
+### Recommended: sync photoframe runtime (handles deletions)
+
+Instead of `scp -r`, use the sync helper so removed/renamed files are also removed on the Kindle:
+
+```bash
+./tools/sync_photoframe_to_kindle.sh
+```
+
+By default this keeps the Kindle’s `/mnt/us/photoframe/config.sh` intact (device-specific). To overwrite config too:
+
+```bash
+./tools/sync_photoframe_to_kindle.sh --with-config
+```
+
 - **Copy your local pictures folder to the Kindle**: updates `/mnt/us/documents/pictures/` (what the frame displays).
 
 ```bash
 scp -r /Users/carlos/playground/Kindle-Photo-Frame/pictures/ root@kindle:/mnt/us/documents/
 ```
+
+### Recommended: sync pictures (no duplicates; deletes removed files)
+
+Instead of `scp -r`, use the sync helper so the Kindle pictures folder stays an exact mirror of your processed set:
+
+```bash
+./tools/sync_pictures_to_kindle.sh
+```
+
+Dry-run (shows what would be deleted/uploaded):
+
+```bash
+./tools/sync_pictures_to_kindle.sh --dry-run
+```
+
+By default it only manages files matching `img_processed_*.jpg`, so it won’t delete unrelated files in `/mnt/us/documents/pictures/`.
 
 ## Day-to-day usage (no SSH)
 

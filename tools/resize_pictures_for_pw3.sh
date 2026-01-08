@@ -164,7 +164,13 @@ apply_style_inplace() {
     eink)
       require_magick_or_die
       IM="$(im_cmd)"
-      "$IM" "$f" -strip -colorspace Gray -auto-level -contrast-stretch 0.35%x0.35% -unsharp 0x0.7 -quality 90 "$tmp_style" ;;
+      # E-ink tends to “fill in” shadows; bias slightly brighter while keeping crisp edges.
+      # Goal: readable midtones on Kindle without crushing highlights.
+      "$IM" "$f" -strip -colorspace Gray \
+        -contrast-stretch 0.25%x0.25% \
+        -brightness-contrast 8x12 \
+        -unsharp 0x0.7 \
+        -quality 90 "$tmp_style" ;;
     *)
       echo "error: unknown style '$STYLE' (run --list-styles)" >&2
       exit 2 ;;
@@ -265,6 +271,28 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 count_in=0
 count_out=0
+
+# Build a stable file list first so we can show progress (and avoid subshell issues with pipelines).
+FILELIST0="$TMP_DIR/filelist0"
+find "$INPUT_DIR" -maxdepth 1 -type f \( \
+  -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.heic' -o -iname '*.heif' \
+  \) -print0 >"$FILELIST0"
+
+# Count files (null-delimited).
+TOTAL=0
+if command -v python3 >/dev/null 2>&1; then
+  TOTAL="$(python3 - "$FILELIST0" <<'PY' 2>/dev/null || echo 0
+from pathlib import Path
+data = Path(__import__("sys").argv[1]).read_bytes()
+print(data.count(b"\x00"))
+PY
+)"
+else
+  # Fallback: rough count (may be wrong if filenames contain newlines; acceptable for progress only).
+  TOTAL="$(find "$INPUT_DIR" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.heic' -o -iname '*.heif' \) | wc -l | tr -d ' ')"
+fi
+
+echo "Processing $TOTAL image(s) from: $INPUT_DIR"
 
 # Read EXIF orientation from a JPEG using python3 (returns 1..8, or 1 if missing/unknown).
 get_exif_orientation() {
@@ -474,9 +502,6 @@ finally:
 PY
 }
 
-find "$INPUT_DIR" -maxdepth 1 -type f \( \
-  -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.heic' -o -iname '*.heif' \
-  \) -print0 | \
 while IFS= read -r -d '' in_path; do
   base="$(basename "$in_path")"
   # Process everything in pictures-tmp (including filenames that look like outputs).
@@ -599,6 +624,14 @@ while IFS= read -r -d '' in_path; do
   cp "$tmp" "$out_path"
   count_out=$((count_out + 1))
 
-done
+  # Progress output (always on, lightweight).
+  if [ "$TOTAL" -gt 0 ] 2>/dev/null; then
+    pct=$(( (count_in * 100) / TOTAL ))
+  else
+    pct=0
+  fi
+  echo "[$count_in/$TOTAL] (${pct}%) $base -> $(basename "$out_path")"
 
-echo "Done. Processed files in: $OUTPUT_DIR"
+done <"$FILELIST0"
+
+echo "Done. Wrote $count_out file(s) to: $OUTPUT_DIR"
