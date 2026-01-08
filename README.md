@@ -4,7 +4,7 @@ This repo is a fork of `aesuli/Kindle-Photo-Frame`, adapted to run reliably on a
 
 The goal of this README is not “how it worked upstream on a Kindle 4”, but **how _this_ repo is laid out and how to operate it in the future when we’ve forgotten everything**.
 
-<img src="photoframe.jpg" alt="Photoframe" width="30%" height="auto">
+![Photoframe](photoframe.jpg)
 
 ## DISCLAIMER
 
@@ -88,12 +88,16 @@ From the Kindle UI (KUAL/Scriptlet):
 
 ## How it works (PW3 notes)
 
-On PW3/5.x, there are three quirks we had to solve:
+On PW3/5.x, there are a few quirks we had to solve:
 
-1. **RTC wakes don't work**
+1. **Deep sleep pauses userland processes (so naive timers stop)**
 
-- The original upstream approach used `lipc-set-prop -i com.lab126.powerd rtcWakeup` to schedule wake-from-sleep. This doesn't work on PW3/5.x firmware ([MobileRead thread](https://www.mobileread.com/forums/showthread.php?t=235821)).
-- Fix: Instead, we use `lipc-wait-event -s $DELTA` (timeout). The Kindle stays in light sleep during screensaver mode, so processes can still run. When the timeout expires, we rotate the image.
+- If you rely on a userspace `sleep $DELTA` loop, it works briefly and then stops once the Kindle enters deep suspend.
+- Fix: we embrace deep sleep and use the **kernel RTC wakealarm** to wake periodically, then suspend again:
+  - set `/sys/class/rtc/rtc*/wakealarm`
+  - suspend via `echo mem > /sys/power/state`
+  - on resume (RTC wake), rotate the image
+- This general approach is discussed in the MobileRead “Wake up from sleep” thread: [MobileRead thread](https://www.mobileread.com/forums/showthread.php?t=235821&page=3).
 
 2. **First-sleep overwrite race with `blanket`**
 
@@ -163,13 +167,65 @@ FBInk is by NiLuJe: [NiLuJe/FBInk](https://github.com/NiLuJe/FBInk).
 
 ---
 
+## Preparing photos on macOS (resize + optional “styles”)
+
+This repo includes a macOS helper script to prep images for PW3’s screen resolution (**1072×1448**) and optionally apply a consistent look across your whole set.
+
+### Basic resize/crop (no style)
+
+```bash
+./tools/resize_pictures_for_pw3.sh
+```
+
+- Drop originals into `pictures-tmp/`
+- Processed JPEGs land in `pictures/` (ready to `scp` to the Kindle)
+
+### Pick a style/effect (optional)
+
+List available styles:
+
+```bash
+./tools/resize_pictures_for_pw3.sh --list-styles
+```
+
+Apply a style to every image in the batch:
+
+```bash
+./tools/resize_pictures_for_pw3.sh --style ink
+./tools/resize_pictures_for_pw3.sh --style ink_wash
+./tools/resize_pictures_for_pw3.sh --style brush
+./tools/resize_pictures_for_pw3.sh --style litho
+./tools/resize_pictures_for_pw3.sh --style eink
+```
+
+Notes:
+
+- **`eink`** requires **ImageMagick** (`magick`/`convert`). Install with `brew install imagemagick`.
+- **`ink`**, **`ink_wash`**, **`brush`**, and **`litho`** require **Python + OpenCV** (`pip3 install opencv-python pillow numpy`):
+  - **`ink`**: clean black lines on white, minimal tone (architectural sketch feel)
+    - Defaults: `INK_TONE=1 INK_KERNEL=3 INK_CANNY_LOW=60 INK_CANNY_HIGH=150 INK_TONE_MIN=200 INK_TONE_MAX=255`
+  - **`ink_wash`**: strong edges + visible tonal depth/shading (watercolor illustration feel)
+    - Defaults: `INK_TONE=1 INK_KERNEL=3 INK_CANNY_LOW=60 INK_CANNY_HIGH=150 INK_TONE_MIN=120 INK_TONE_MAX=240`
+  - **`brush`**: soft, organic lines (sumi-e / charcoal feel; great for nature, animals, portraits)
+    - Defaults: `BRUSH_TONE=1 BRUSH_KERNEL=3 BRUSH_CANNY_LOW=70 BRUSH_CANNY_HIGH=140 BRUSH_SOFTEN=5 BRUSH_TONE_MIN=180 BRUSH_TONE_MAX=255`
+    - Uses elliptical dilation kernel for more natural, tapered lines
+  - **`litho`**: lithograph / charcoal shading (gritty, velvety texture; great for faces, buildings, nature)
+    - Defaults: `LITHO_BILATERAL_D=9 LITHO_BILATERAL_SIGMA=75 LITHO_CLAHE_LIMIT=3.0 LITHO_CLAHE_GRID=8 LITHO_GRAIN=6`
+    - Uses bilateral filter (edge-preserving smoothing) + CLAHE (local contrast) + edge emphasis + subtle paper grain
+  - Tuning knobs (use prefix `INK_*`, `BRUSH_*`, or `LITHO_*` depending on style):
+    - `*_KERNEL` (line thickness; increase for bolder lines)
+    - `*_CANNY_LOW`/`*_CANNY_HIGH` (lower for softer; raise for crisper edges)
+    - `*_TONE_MIN`/`*_TONE_MAX` (tone range: lower = darker/more visible; higher = lighter/fainter)
+    - `*_SOFTEN` (final blur strength; higher = softer lines)
+- Output filenames include the style tag (e.g. `img_processed_brush_ab12.jpg`) so different styles won't overwrite each other.
+
 ## (Historical) Upstream notes
 
 The remainder of the original upstream README is kept below for reference/provenance. Note: the original implementation used RTC wakes which worked on Kindle 4 but **do not work on PW3/5.x firmware**.
 
 ### Jailbreak
 
-Running a photoframe software on the the Kindle required to jailbreak it (please read the [DISCLAIMER](#DISCLAIMER) again) and ssh access. I followed [the steps reported here](https://gist.github.com/estysdesu/c90478aac75b732820be6720254aeda7), which are mainly based on [this wiki page](https://wiki.mobileread.com/wiki/Kindle4NTHacking). The part on recovering the root password using [this website](https://www.sven.de/kindle/) was a key information the get ssh/scp access to the device.
+Running a photoframe software on the the Kindle required to jailbreak it (please read the [DISCLAIMER](#disclaimer) again) and ssh access. I followed [the steps reported here](https://gist.github.com/estysdesu/c90478aac75b732820be6720254aeda7), which are mainly based on [this wiki page](https://wiki.mobileread.com/wiki/Kindle4NTHacking). The part on recovering the root password using [this website](https://www.sven.de/kindle/) was a key information the get ssh/scp access to the device.
 
 ### FBInk
 
@@ -180,7 +236,7 @@ Using scp I created a `fbink` subdirectory in the `/mnt/us/` directory on the Ki
 I copied the content of the zip file in that `fbink` directory.
 From a ssh console I created a symlink to the executables in the `/usr/local/bin` directory:
 
-```
+```bash
 cd /usr/local/bin
 mntroot rw
 ln -s /mnt/us/fbink/K3/bin/fbink fbink
@@ -208,7 +264,7 @@ I copied the [`photoframe`](photoframe) directory of this repository in the `/mn
 
 I created a `picture` folder in the `/mnt/us/documents` directory:
 
-```
+```bash
 cd /mnt/us/documents
 mkdir pictures
 ```

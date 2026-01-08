@@ -28,6 +28,192 @@ HASH_LEN="${HASH_LEN:-4}"
 # Set DEBUG=1 to print basic decisions per image.
 DEBUG="${DEBUG:-0}"
 
+STYLE="${STYLE:-none}"       # none | ink | ink_wash | brush | litho | eink
+BACKEND="${BACKEND:-auto}"   # auto | magick  (reserved for future: ffmpeg)
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  tools/resize_pictures_for_pw3.sh [--style NAME] [--input-dir DIR] [--output-dir DIR]
+                                  [--hash-len N] [--debug] [--list-styles]
+
+Options:
+  --style NAME       Optional style/effect to apply to all images (default: none)
+  --list-styles      Print available styles and exit
+  --input-dir DIR    Input directory (default: pictures-tmp)
+  --output-dir DIR   Output directory (default: pictures)
+  --hash-len N       Deterministic output ID length in hex chars (default: env HASH_LEN or 4)
+  --debug            Print basic decisions per image (same as DEBUG=1)
+
+Notes:
+  - Styles are applied after resize to 1072x1448, so they are consistent for Kindle PW3.
+  - Most styles require ImageMagick ('magick' or 'convert'). Install via:
+      brew install imagemagick
+USAGE
+}
+
+list_styles() {
+  cat <<'STYLES'
+Available styles:
+  none         No extra processing (current behavior)
+  ink          Pen-and-ink illustration (clean black lines on white, minimal tone)
+  ink_wash     Ink + wash (strong edges + visible tonal depth/shading, watercolor-like)
+  brush        Brush ink (soft, organic lines; sumi-e/charcoal feel; great for nature/portraits)
+  litho        Lithograph / charcoal shading (gritty, velvety texture; great for faces/buildings)
+  eink         E-ink friendly grayscale + gentle contrast + sharpening (safe default)
+STYLES
+}
+
+sanitize_tag() {
+  # Replace non-alnum with '_' to keep filenames safe.
+  # shellcheck disable=SC2001
+  echo "$1" | sed 's/[^A-Za-z0-9]/_/g'
+}
+
+have_magick() {
+  command -v magick >/dev/null 2>&1 || command -v convert >/dev/null 2>&1
+}
+
+im_cmd() {
+  # Print the ImageMagick command we should use ('magick' preferred, else 'convert').
+  if command -v magick >/dev/null 2>&1; then
+    echo "magick"
+  else
+    echo "convert"
+  fi
+}
+
+require_magick_or_die() {
+  if ! have_magick; then
+    echo "error: style '$STYLE' requires ImageMagick ('magick' or 'convert')." >&2
+    echo "hint: install with: brew install imagemagick" >&2
+    exit 2
+  fi
+}
+
+apply_style_inplace() {
+  # Apply STYLE to the JPEG at path $1, in-place (writes via a temp file).
+  f="$1"
+  label="${2:-}"
+  [ "$STYLE" = "none" ] && return 0
+
+  # Keep IM operations deterministic & Kindle-friendly:
+  # - strip metadata (we already handle EXIF separately, but this avoids extra chunks)
+  # - work in grayscale
+  # - write back as JPEG
+  tmp_style="${f}.styled.jpg"
+
+  case "$STYLE" in
+    ink)
+      # Pen-and-ink illustration via OpenCV. Tunable via env vars:
+      #   INK_CANNY_LOW=60 INK_CANNY_HIGH=150 INK_KERNEL=3 INK_BLUR=5 INK_SOFTEN=3 INK_TONE=1
+      command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found (required for style 'ink')" >&2; exit 2; }
+      python3 "tools/line_ink.py" "$f" "$tmp_style" \
+        --canny-low "${INK_CANNY_LOW:-60}" \
+        --canny-high "${INK_CANNY_HIGH:-150}" \
+        --kernel "${INK_KERNEL:-3}" \
+        --blur "${INK_BLUR:-5}" \
+        --soften "${INK_SOFTEN:-3}" \
+        --tone "${INK_TONE:-1}" \
+        --tone-min "${INK_TONE_MIN:-200}" \
+        --tone-max "${INK_TONE_MAX:-255}" \
+        --quality 90 ;;
+    ink_wash)
+      # Ink + wash: strong edges + visible tonal depth (like watercolor illustration).
+      # Uses a much wider/darker tone range than 'ink' to show actual form/shading.
+      # Env overrides: INK_TONE_MIN (default 120), INK_TONE_MAX (default 240).
+      command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found (required for style 'ink_wash')" >&2; exit 2; }
+      python3 "tools/line_ink.py" "$f" "$tmp_style" \
+        --canny-low "${INK_CANNY_LOW:-60}" \
+        --canny-high "${INK_CANNY_HIGH:-150}" \
+        --kernel "${INK_KERNEL:-3}" \
+        --blur "${INK_BLUR:-5}" \
+        --soften "${INK_SOFTEN:-3}" \
+        --tone "${INK_TONE:-1}" \
+        --tone-min "${INK_TONE_MIN:-120}" \
+        --tone-max "${INK_TONE_MAX:-240}" \
+        --quality 90 ;;
+    brush)
+      # Brush ink: soft, organic lines (sumi-e / charcoal feel).
+      # Uses elliptical kernel for more natural dilation + softer Canny + stronger final blur.
+      # Great for nature, animals, portraits. Env overrides work (BRUSH_* prefix).
+      command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found (required for style 'brush')" >&2; exit 2; }
+      python3 "tools/line_ink.py" "$f" "$tmp_style" \
+        --canny-low "${BRUSH_CANNY_LOW:-70}" \
+        --canny-high "${BRUSH_CANNY_HIGH:-140}" \
+        --kernel "${BRUSH_KERNEL:-3}" \
+        --kernel-shape ellipse \
+        --blur "${BRUSH_BLUR:-5}" \
+        --soften "${BRUSH_SOFTEN:-5}" \
+        --tone "${BRUSH_TONE:-1}" \
+        --tone-min "${BRUSH_TONE_MIN:-180}" \
+        --tone-max "${BRUSH_TONE_MAX:-255}" \
+        --quality 90 ;;
+    litho)
+      # Lithograph / charcoal shading: gritty, velvety texture with strong edges.
+      # Uses bilateral filter (edge-preserving smoothing) + CLAHE (local contrast) + subtle grain.
+      # Great for faces, buildings, nature. Env overrides: LITHO_* prefix.
+      command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found (required for style 'litho')" >&2; exit 2; }
+      python3 "tools/lithograph.py" "$f" "$tmp_style" \
+        --bilateral-d "${LITHO_BILATERAL_D:-9}" \
+        --bilateral-sigma "${LITHO_BILATERAL_SIGMA:-75}" \
+        --clahe-limit "${LITHO_CLAHE_LIMIT:-3.0}" \
+        --clahe-grid "${LITHO_CLAHE_GRID:-8}" \
+        --grain "${LITHO_GRAIN:-6}" \
+        --quality 90 ;;
+    eink)
+      require_magick_or_die
+      IM="$(im_cmd)"
+      "$IM" "$f" -strip -colorspace Gray -auto-level -contrast-stretch 0.35%x0.35% -unsharp 0x0.7 -quality 90 "$tmp_style" ;;
+    *)
+      echo "error: unknown style '$STYLE' (run --list-styles)" >&2
+      exit 2 ;;
+  esac
+
+  mv -f "$tmp_style" "$f"
+}
+
+sips_inplace() {
+  # Run a sips operation in-place safely by writing to a temp output then moving over the input.
+  # This avoids cases where `sips ... --out "$same_path"` returns a non-zero exit code.
+  in="$1"; shift
+  out="${in}.sips_out.jpg"
+  rm -f "$out"
+  if sips "$@" "$in" --out "$out" >/dev/null 2>&1; then
+    mv -f "$out" "$in"
+    return 0
+  fi
+  rm -f "$out" >/dev/null 2>&1 || true
+  return 1
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --style)
+      [ $# -ge 2 ] || { echo "error: --style requires a value" >&2; exit 2; }
+      STYLE="$2"; shift 2 ;;
+    --list-styles)
+      list_styles; exit 0 ;;
+    --input-dir)
+      [ $# -ge 2 ] || { echo "error: --input-dir requires a value" >&2; exit 2; }
+      INPUT_DIR="$2"; shift 2 ;;
+    --output-dir)
+      [ $# -ge 2 ] || { echo "error: --output-dir requires a value" >&2; exit 2; }
+      OUTPUT_DIR="$2"; shift 2 ;;
+    --hash-len)
+      [ $# -ge 2 ] || { echo "error: --hash-len requires a value" >&2; exit 2; }
+      HASH_LEN="$2"; shift 2 ;;
+    --debug)
+      DEBUG=1; shift 1 ;;
+    -h|--help)
+      usage; exit 0 ;;
+    *)
+      echo "error: unknown argument: $1" >&2
+      usage >&2
+      exit 2 ;;
+  esac
+done
+
 if ! command -v sips >/dev/null 2>&1; then
   echo "error: 'sips' not found (macOS only)." >&2
   exit 2
@@ -61,11 +247,11 @@ hash_file_hex() {
 }
 
 deterministic_id() {
-  # Derive a deterministic ID from the input file content + target dims.
+  # Derive a deterministic ID from the input file content + target dims + style.
   in="$1"
   base_hash="$(hash_file_hex "$in")"
   if command -v shasum >/dev/null 2>&1; then
-    full_hash="$(printf '%s' "${base_hash}_${TARGET_W}x${TARGET_H}" | shasum -a 256 | awk '{print $1}')"
+    full_hash="$(printf '%s' "${base_hash}_${TARGET_W}x${TARGET_H}_${STYLE}" | shasum -a 256 | awk '{print $1}')"
   else
     full_hash="$base_hash"
   fi
@@ -157,6 +343,63 @@ PY
   fi
 }
 
+# Best-effort orientation for non-JPEG inputs (e.g., HEIC) via sips.
+# Returns 1..8, or 1 if unknown.
+get_sips_orientation() {
+  in="$1"
+  o="$(sips -g orientation "$in" 2>/dev/null | awk '/orientation/{print $2}')"
+  case "$o" in
+    1|2|3|4|5|6|7|8) echo "$o" ;;
+    *) echo 1 ;;
+  esac
+}
+
+get_jpeg_dims() {
+  # Print "w h" for a JPEG by parsing the SOF marker (no external deps).
+  f="$1"
+  command -v python3 >/dev/null 2>&1 || { echo ""; return; }
+  python3 - "$f" <<'PY' 2>/dev/null || true
+import sys
+from pathlib import Path
+
+data = Path(sys.argv[1]).read_bytes()
+if not data.startswith(b"\xff\xd8"):
+    raise SystemExit(0)
+
+i = 2
+n = len(data)
+while i + 4 <= n:
+    # scan to marker
+    if data[i] != 0xFF:
+        i += 1
+        continue
+    while i < n and data[i] == 0xFF:
+        i += 1
+    if i >= n:
+        break
+    marker = data[i]
+    i += 1
+    # Standalone markers
+    if marker in (0xD8, 0xD9) or (0xD0 <= marker <= 0xD7):
+        continue
+    if i + 2 > n:
+        break
+    seglen = int.from_bytes(data[i:i+2], "big")
+    segstart = i + 2
+    segend = i + seglen
+    if segend > n:
+        break
+    # SOF markers define frame size (exclude DHT/DAC etc.)
+    if marker in (0xC0,0xC1,0xC2,0xC3,0xC5,0xC6,0xC7,0xC9,0xCA,0xCB,0xCD,0xCE,0xCF):
+        if segstart + 7 <= segend:
+            h = int.from_bytes(data[segstart+1:segstart+3], "big")
+            w = int.from_bytes(data[segstart+3:segstart+5], "big")
+            print(f"{w} {h}")
+            raise SystemExit(0)
+    i = segend
+PY
+}
+
 # Strip EXIF APP1 segment(s) from a JPEG in-place.
 # We do this because Kindle ignores EXIF orientation and some macOS tooling will
 # display/measure based on EXIF orientation, which can be confusing once we've
@@ -231,10 +474,12 @@ finally:
 PY
 }
 
-find "$INPUT_DIR" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) -print0 | \
+find "$INPUT_DIR" -maxdepth 1 -type f \( \
+  -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.heic' -o -iname '*.heif' \
+  \) -print0 | \
 while IFS= read -r -d '' in_path; do
   base="$(basename "$in_path")"
-  case "$base" in img_processed_*) continue ;; esac
+  # Process everything in pictures-tmp (including filenames that look like outputs).
 
   count_in=$((count_in + 1))
   stem="${base%.*}"
@@ -242,38 +487,64 @@ while IFS= read -r -d '' in_path; do
   # Deterministic output name: same input bytes => same output filename.
   # Note: with HASH_LEN=4 collisions are possible (1/65536); set HASH_LEN=8 if needed.
   id="$(deterministic_id "$in_path")"
-  out_path="$OUTPUT_DIR/img_processed_${id}.jpg"
+  style_tag="$(sanitize_tag "$STYLE")"
+  if [ "$STYLE" = "none" ]; then
+    out_path="$OUTPUT_DIR/img_processed_${id}.jpg"
+  else
+    out_path="$OUTPUT_DIR/img_processed_${style_tag}_${id}.jpg"
+  fi
 
-  # Work file
-  tmp="$TMP_DIR/$stem.jpg"
-
-  # Determine EXIF orientation from the original *before* conversion (conversion can drop tags).
-  # For non-JPEGs or missing EXIF, this returns 1.
-  exif_orient="$(get_exif_orientation "$in_path")"
+  # Work file (use deterministic id to avoid collisions for repeated stems like IMG_0001.*)
+  tmp="$TMP_DIR/img_${id}.jpg"
 
   # Convert to JPEG (strips some metadata, normalizes format)
-  sips -s format jpeg -s formatOptions 90 "$in_path" --out "$tmp" >/dev/null 2>&1
+  if ! sips -s format jpeg -s formatOptions 90 "$in_path" --out "$tmp" >/dev/null 2>&1; then
+    [ "$DEBUG" -eq 1 ] && echo "[$base] convert failed, skipping" >&2
+    continue
+  fi
 
   # Normalize EXIF orientation (rotate pixels if needed, then reset orientation tag).
   # This avoids "sideways" display on devices that ignore EXIF orientation.
-  orient="$exif_orient"
+  # Important: HEIC->JPEG conversion via `sips` preserves EXIF Orientation even when
+  # `sips -g orientation` on the HEIC itself returns `<nil>`, so we always read it from `$tmp`.
+  orient="$(get_exif_orientation "$tmp")"
   case "$orient" in
     ""|"<nil>"|0|1) : ;;
-    2) sips -f horizontal "$tmp" --out "$tmp" >/dev/null 2>&1 ;;
-    3) sips -r 180 "$tmp" --out "$tmp" >/dev/null 2>&1 ;;
-    4) sips -f vertical "$tmp" --out "$tmp" >/dev/null 2>&1 ;;
-    5) sips -f horizontal "$tmp" --out "$tmp" >/dev/null 2>&1; sips -r 270 "$tmp" --out "$tmp" >/dev/null 2>&1 ;;
-    6) sips -r 90 "$tmp" --out "$tmp" >/dev/null 2>&1 ;;
-    7) sips -f horizontal "$tmp" --out "$tmp" >/dev/null 2>&1; sips -r 90 "$tmp" --out "$tmp" >/dev/null 2>&1 ;;
-    8) sips -r 270 "$tmp" --out "$tmp" >/dev/null 2>&1 ;;
+    2) sips_inplace "$tmp" -f horizontal || true ;;
+    3) sips_inplace "$tmp" -r 180 || true ;;
+    4) sips_inplace "$tmp" -f vertical || true ;;
+    5) sips_inplace "$tmp" -f horizontal || true; sips_inplace "$tmp" -r 270 || true ;;
+    6) sips_inplace "$tmp" -r 90 || true ;;
+    7) sips_inplace "$tmp" -f horizontal || true; sips_inplace "$tmp" -r 90 || true ;;
+    8) sips_inplace "$tmp" -r 270 || true ;;
     *) : ;;
   esac
 
-  # Get dimensions
+  # IMPORTANT: Strip EXIF now (especially Orientation).
+  # Some tools (including macOS Preview) may display based on EXIF orientation even
+  # when the underlying pixels are still rotated. Kindle ignores EXIF orientation,
+  # so we want pixel geometry to be the single source of truth throughout.
+  strip_exif_inplace "$tmp"
+
+  # Get dimensions.
+  # Prefer `sips -g` (fast, works for most files). If it returns "<nil>", fall back to parsing JPEG SOF.
   w="$(sips -g pixelWidth "$tmp" 2>/dev/null | awk '/pixelWidth/{print $2}')"
   h="$(sips -g pixelHeight "$tmp" 2>/dev/null | awk '/pixelHeight/{print $2}')"
+  case "$w" in ""|"<nil>"|*[!0-9]*) w="" ;; esac
+  case "$h" in ""|"<nil>"|*[!0-9]*) h="" ;; esac
+  if [ -z "$w" ] || [ -z "$h" ]; then
+    dims="$(get_jpeg_dims "$tmp")"
+    w="${dims% *}"
+    h="${dims#* }"
+  fi
 
-  [ -z "$w" ] || [ -z "$h" ] && continue
+  # sips can sometimes return "<nil>" on failure; ensure we have integers before doing math.
+  case "$w" in
+    ""|"<nil>"|*[!0-9]*) [ "$DEBUG" -eq 1 ] && echo "[$base] invalid width '$w', skipping" >&2; continue ;;
+  esac
+  case "$h" in
+    ""|"<nil>"|*[!0-9]*) [ "$DEBUG" -eq 1 ] && echo "[$base] invalid height '$h', skipping" >&2; continue ;;
+  esac
   [ "$DEBUG" -eq 1 ] && echo "[$base] after-orient: w=$w h=$h orient=$orient" >&2
 
   # Calculate crop to portrait aspect ratio (TARGET_W/TARGET_H = 1072/1448 ≈ 0.74)
@@ -304,13 +575,24 @@ while IFS= read -r -d '' in_path; do
   # If they are swapped, rotate and resample again.
   final_w="$(sips -g pixelWidth "$tmp" 2>/dev/null | awk '/pixelWidth/{print $2}')"
   final_h="$(sips -g pixelHeight "$tmp" 2>/dev/null | awk '/pixelHeight/{print $2}')"
+  case "$final_w" in ""|"<nil>"|*[!0-9]*) final_w="" ;; esac
+  case "$final_h" in ""|"<nil>"|*[!0-9]*) final_h="" ;; esac
+  if [ -z "$final_w" ] || [ -z "$final_h" ]; then
+    dims="$(get_jpeg_dims "$tmp")"
+    final_w="${dims% *}"
+    final_h="${dims#* }"
+  fi
   if [ "$final_w" = "$TARGET_H" ] && [ "$final_h" = "$TARGET_W" ]; then
     [ "$DEBUG" -eq 1 ] && echo "[$base] swapped dims detected (${final_w}x${final_h}), rotating+resampling" >&2
     sips -r 90 "$tmp" --out "$tmp" >/dev/null 2>&1
     sips -z "$TARGET_H" "$TARGET_W" "$tmp" --out "$tmp" >/dev/null 2>&1
   fi
 
+  # Optional style/effect (applied after sizing so results are consistent).
+  apply_style_inplace "$tmp" "$stem"
+
   # Strip EXIF so viewers/devices don't apply orientation a second time.
+  # (Some tooling/devices can get confused if an EXIF orientation tag survives.)
   strip_exif_inplace "$tmp"
 
   # Final output
