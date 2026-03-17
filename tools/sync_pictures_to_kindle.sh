@@ -12,10 +12,15 @@
 #
 set -euo pipefail
 
-HOST="kindle"
-USER="root"
-LOCAL_DIR="pictures"
-REMOTE_DIR="/mnt/us/documents/pictures"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd -P)"
+
+HOST="${KINDLE_HOST:-kindle}"
+USER="${KINDLE_USER:-root}"
+USERSTORE="${KINDLE_USERSTORE:-/mnt/us}"
+DOCUMENTS_DIR="${KINDLE_DOCUMENTS_DIR:-$USERSTORE/documents}"
+LOCAL_DIR="${KINDLE_LOCAL_PICTURES_DIR:-$REPO_ROOT/pictures}"
+REMOTE_DIR="${KINDLE_PICTURES_DIR:-$DOCUMENTS_DIR/pictures}"
 PATTERN="img_processed_*.jpg"
 DRY_RUN=0
 
@@ -29,9 +34,13 @@ Usage:
 Defaults:
   --host kindle
   --user root
-  --local-dir pictures
+  --local-dir repo-root/pictures
   --remote-dir /mnt/us/documents/pictures
   --pattern 'img_processed_*.jpg'
+
+Environment overrides:
+  KINDLE_HOST, KINDLE_USER, KINDLE_USERSTORE, KINDLE_DOCUMENTS_DIR,
+  KINDLE_PICTURES_DIR, KINDLE_LOCAL_PICTURES_DIR
 
 Examples:
   tools/sync_pictures_to_kindle.sh
@@ -59,22 +68,28 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+case "$LOCAL_DIR" in
+  /*) ;;
+  *) LOCAL_DIR="$PWD/$LOCAL_DIR" ;;
+esac
+
 if [ ! -d "$LOCAL_DIR" ]; then
   echo "error: local dir not found: $LOCAL_DIR" >&2
   exit 2
 fi
 
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=5"
+TARGET="${USER}@${HOST}"
 
-echo "Target: ${USER}@${HOST}:${REMOTE_DIR}"
+echo "Target: ${TARGET}:${REMOTE_DIR}"
 echo "Local:  ${LOCAL_DIR} (${PATTERN})"
 echo "Mode:   $([ "$DRY_RUN" -eq 1 ] && echo DRY-RUN || echo APPLY)"
 
 # Ensure we can reach the Kindle and the remote dir exists.
-$SSH "${USER}@${HOST}" "mkdir -p $(shell_quote "$REMOTE_DIR")"
+$SSH "$TARGET" "mkdir -p $(shell_quote "$REMOTE_DIR")"
 
 # Prefer rsync if available on both ends.
-if command -v rsync >/dev/null 2>&1 && $SSH "${USER}@${HOST}" "command -v rsync >/dev/null 2>&1"; then
+if command -v rsync >/dev/null 2>&1 && $SSH "$TARGET" "command -v rsync >/dev/null 2>&1"; then
   echo "Using rsync (fast path)"
   # Progress UX:
   # - rsync v3+: --info=progress2 gives overall progress; --info=name0 prints filenames
@@ -95,7 +110,7 @@ if command -v rsync >/dev/null 2>&1 && $SSH "${USER}@${HOST}" "command -v rsync 
   # Include pattern, exclude everything else.
   rsync -e "$SSH" "${RSYNC_OPTS[@]}" \
     --include="$PATTERN" --exclude="*" \
-    "${LOCAL_DIR}/" "${USER}@${HOST}:${REMOTE_DIR}/"
+    "${LOCAL_DIR}/" "${TARGET}:${REMOTE_DIR}/"
   exit 0
 fi
 
@@ -110,7 +125,7 @@ remote_list="$tmp_root/remote.txt"
 ( cd "$LOCAL_DIR" && ls -1 $PATTERN 2>/dev/null | LC_ALL=C sort ) >"$local_list" || true
 
 # Remote list (basenames only, sorted).
-$SSH "${USER}@${HOST}" "cd $(shell_quote "$REMOTE_DIR") && ls -1 $PATTERN 2>/dev/null | LC_ALL=C sort" >"$remote_list" || true
+$SSH "$TARGET" "cd $(shell_quote "$REMOTE_DIR") && ls -1 $PATTERN 2>/dev/null | LC_ALL=C sort" >"$remote_list" || true
 
 local_count="$(wc -l <"$local_list" | tr -d ' ')"
 remote_count="$(wc -l <"$remote_list" | tr -d ' ')"
@@ -128,7 +143,7 @@ if [ "$del_count" -gt 0 ]; then
   if [ "$DRY_RUN" -eq 0 ]; then
     while IFS= read -r f; do
       [ -z "$f" ] && continue
-      $SSH "${USER}@${HOST}" "rm -f $(shell_quote "$REMOTE_DIR/$f")"
+      $SSH "$TARGET" "rm -f $(shell_quote "$REMOTE_DIR/$f")"
     done <"$to_delete"
   else
     head -n 20 "$to_delete" | sed 's/^/  - /'
@@ -148,7 +163,7 @@ echo "Uploading current set (overwrite-safe)…"
 if [ "$DRY_RUN" -eq 0 ]; then
   # Stream a tar archive of ONLY the managed files into the remote dir.
   tar -C "$LOCAL_DIR" -cf - $(cat "$local_list") \
-    | $SSH "${USER}@${HOST}" "tar -C $(shell_quote "$REMOTE_DIR") -xf -"
+    | $SSH "$TARGET" "tar -C $(shell_quote "$REMOTE_DIR") -xf -"
 else
   echo "(dry-run) would upload $local_count file(s)"
 fi

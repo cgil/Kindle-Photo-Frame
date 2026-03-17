@@ -1,13 +1,13 @@
 #!/bin/sh
 
-BASE_DIR=$(dirname "$0")
+BASE_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
 
 # Logging is controlled by config.sh only.
 [ -f "$BASE_DIR/config.sh" ] && . "$BASE_DIR/config.sh"
 [ -z "$LOGGING" ] && LOGGING=0
 
 if [ "$LOGGING" = "1" ]; then
-  LOG_FILE=/mnt/us/photoframe/fbink.log
+  LOG_FILE="$BASE_DIR/fbink.log"
 else
   LOG_FILE=/dev/null
 fi

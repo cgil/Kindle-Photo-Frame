@@ -1,5 +1,5 @@
 #!/bin/sh
-BASE_DIR=$(dirname "$0")
+BASE_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
 PID_FILE=$BASE_DIR/pidfile
 
 # Best-effort: clear any sleep inhibitors we may have set.
@@ -21,10 +21,13 @@ for pid in $(ps aux | grep '[l]ipc-wait-event -m com.lab126.powerd' | awk '{prin
 done
 
 # Clear RTC wakeup
-echo 0 > /sys/class/rtc/rtc0/wakealarm 2>/dev/null
+for wakealarm in /sys/class/rtc/rtc*/wakealarm; do
+  [ -e "$wakealarm" ] || continue
+  echo 0 > "$wakealarm" 2>/dev/null || true
+done
 
 # Remove PID file
-rm -f $PID_FILE
+rm -f "$PID_FILE"
 
 if [ $KILLED -eq 0 ]; then
   echo "Photoframe not running"

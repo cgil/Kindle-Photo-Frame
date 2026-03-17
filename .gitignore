@@ -12,4 +12,6 @@ photoframe/fbink.log
 # macOS junk
 .DS_Store
 
+# Local AI/editor workspace metadata
+.claude/
 

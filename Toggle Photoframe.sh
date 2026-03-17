@@ -5,7 +5,19 @@
 # Single Scriptlet to start/stop Photoframe depending on current state.
 #
 
-BASE_DIR=/mnt/us/photoframe
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
+CONFIG_FILE="$SCRIPT_DIR/.photoframe-scriptlet.conf"
+PHOTOFRAME_DIR=""
+
+[ -f "$CONFIG_FILE" ] && . "$CONFIG_FILE"
+
+if [ -n "$PHOTOFRAME_DIR" ] && [ -d "$PHOTOFRAME_DIR" ]; then
+  BASE_DIR="$PHOTOFRAME_DIR"
+elif [ -d "$SCRIPT_DIR/../photoframe" ]; then
+  BASE_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/../photoframe" && pwd -P)
+else
+  BASE_DIR=/mnt/us/photoframe
+fi
 PID_FILE="$BASE_DIR/pidfile"
 
 is_running() {

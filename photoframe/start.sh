@@ -1,5 +1,5 @@
 #!/bin/sh
-BASE_DIR=$(dirname $0)
+BASE_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
 PID_FILE=$BASE_DIR/pidfile
 
 if [ -f $PID_FILE ]; then
@@ -14,7 +14,7 @@ fi
 echo "Photoframe starting..."
 
 # Start photoframe in background
-cd $BASE_DIR
+cd "$BASE_DIR"
 # IMPORTANT: When launched from a Scriptlet/KUAL, stdout/stderr may be displayed on-screen.
 # Redirect all output so random lipc/powerd errors don't get painted over the screensaver image.
 ./photoframe.sh >> "$BASE_DIR/photoframe.daemon.log" 2>&1 &

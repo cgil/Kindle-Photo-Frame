@@ -495,7 +495,7 @@ Before starting, verify:
 1. **Deploy photoframe directory to Kindle:**
 
    ```bash
-   scp -r /Users/carlos/playground/Kindle-Photo-Frame/photoframe/ root@kindle:/mnt/us/
+   scp -r ./photoframe/ root@kindle:/mnt/us/
    ```
 
 2. **Create pictures directory on device:**
@@ -523,8 +523,8 @@ Before starting, verify:
 5. **Set short test interval (5 minutes = 300 seconds):**
 
    ```bash
-   echo "300" > /Users/carlos/playground/Kindle-Photo-Frame/photoframe/delta.txt
-   scp /Users/carlos/playground/Kindle-Photo-Frame/photoframe/delta.txt root@kindle:/mnt/us/photoframe/
+   echo "300" > ./photoframe/delta.txt
+   scp ./photoframe/delta.txt root@kindle:/mnt/us/photoframe/
    ```
 
 6. **Make scripts executable:**
@@ -595,7 +595,7 @@ Before starting, verify:
    **Install:**
 
    ```bash
-   scp "/Users/carlos/playground/Kindle-Photo-Frame/Toggle Photoframe.sh" root@kindle:"/mnt/us/documents/Toggle Photoframe.sh"
+   scp "./Toggle Photoframe.sh" root@kindle:"/mnt/us/documents/Toggle Photoframe.sh"
    ssh root@kindle "chmod +x '/mnt/us/documents/Toggle Photoframe.sh'"
    ssh root@kindle "chmod +x /mnt/us/photoframe/*.sh"
    ```
@@ -882,7 +882,7 @@ Mark each item as you achieve it:
 
 ## Current File Status
 
-**Existing files in `/Users/carlos/playground/Kindle-Photo-Frame/photoframe/`:**
+**Existing files in `photoframe/`:**
 
 - ✅ `photoframe.sh` - Main event loop (working)
 - ✅ `show.sh` - FBInk rendering (working)

@@ -1,8 +1,8 @@
 #!/bin/sh
 
-BASE_DIR=$(dirname "$0")
-LOG_FILE=$BASE_DIR/photoframe.log
-PID_FILE=$BASE_DIR/pidfile
+BASE_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
+LOG_FILE="$BASE_DIR/photoframe.log"
+PID_FILE="$BASE_DIR/pidfile"
 
 # Load config (provides LOGGING, DELTA, PICTURE_DIR defaults)
 [ -f "$BASE_DIR/config.sh" ] && . "$BASE_DIR/config.sh"
@@ -20,7 +20,7 @@ DEEP_POST_DRAW_SLEEP_S=2
 
 log()
 {
-	[ "$LOGGING" = "1" ] && echo "[$$] $(date): $1" >> $LOG_FILE
+	[ "$LOGGING" = "1" ] && echo "[$$] $(date): $1" >> "$LOG_FILE"
 }
 
 current_time()
@@ -117,29 +117,29 @@ detect_rtc_device()
 	return 1
 }
 
-if [ -f $PID_FILE ]; then
-  pid=$(cat $PID_FILE)
-  if kill -0 $pid 2>/dev/null; then
+if [ -f "$PID_FILE" ]; then
+  pid=$(cat "$PID_FILE")
+  if kill -0 "$pid" 2>/dev/null; then
     log "photoframe is already running pid=$pid"
     exit 1
   else
     log "starting photoframe base_dir=$BASE_DIR pid=$$"
-    echo $$ > $PID_FILE
+    echo $$ > "$PID_FILE"
   fi
 else
-    log "starting photoframe base_dir=$BASE_DIR pid=$$"
-  echo $$ > $PID_FILE
+  log "starting photoframe base_dir=$BASE_DIR pid=$$"
+  echo $$ > "$PID_FILE"
 fi
 
 changescreensaver()
 {
-	PICTURE_FILE="$PICTURE_DIR/$($BASE_DIR/random_file.sh "$PICTURE_DIR")"
+	PICTURE_FILE="$PICTURE_DIR/$("$BASE_DIR/random_file.sh" "$PICTURE_DIR")"
 	if [ -z "$PICTURE_FILE" ] || [ ! -f "$PICTURE_FILE" ]; then
 		log "changescreensaver: invalid selection (picked='$PICTURE_FILE')"
 		return 1
 	fi
 	log "changescreensaver $PICTURE_FILE"
-	$BASE_DIR/show.sh "$PICTURE_FILE"
+	"$BASE_DIR/show.sh" "$PICTURE_FILE"
 }
 
 changescreensaver_with_backoff()
@@ -150,7 +150,7 @@ changescreensaver_with_backoff()
 	MODE="${1:-async}"
 	_runner()
 	{
-		PICTURE_FILE="$PICTURE_DIR/$($BASE_DIR/random_file.sh "$PICTURE_DIR")"
+		PICTURE_FILE="$PICTURE_DIR/$("$BASE_DIR/random_file.sh" "$PICTURE_DIR")"
 		log "changescreensaver_with_backoff $PICTURE_FILE"
 		if [ -z "$PICTURE_FILE" ] || [ ! -f "$PICTURE_FILE" ]; then
 			log "changescreensaver_with_backoff: invalid selection (picked='$PICTURE_FILE')"
@@ -163,7 +163,7 @@ changescreensaver_with_backoff()
 			# Accept screenSaver, readyToSuspend, suspended as valid states for drawing
 			case "$st" in
 				screenSaver*|readyToSuspend*|suspend*)
-					$BASE_DIR/show.sh "$PICTURE_FILE"
+					"$BASE_DIR/show.sh" "$PICTURE_FILE"
 					return 0
 					;;
 				*)

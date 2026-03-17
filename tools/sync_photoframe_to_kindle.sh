@@ -13,10 +13,14 @@
 #
 set -euo pipefail
 
-HOST="kindle"
-USER="root"
-LOCAL_DIR="photoframe"
-REMOTE_DIR="/mnt/us/photoframe"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd -P)"
+
+HOST="${KINDLE_HOST:-kindle}"
+USER="${KINDLE_USER:-root}"
+USERSTORE="${KINDLE_USERSTORE:-/mnt/us}"
+LOCAL_DIR="${KINDLE_LOCAL_RUNTIME_DIR:-$REPO_ROOT/photoframe}"
+REMOTE_DIR="${KINDLE_PHOTOFRAME_DIR:-$USERSTORE/photoframe}"
 WITH_CONFIG=0
 DRY_RUN=0
 
@@ -30,8 +34,12 @@ Usage:
 Defaults:
   --host kindle
   --user root
-  --local-dir photoframe
+  --local-dir repo-root/photoframe
   --remote-dir /mnt/us/photoframe
+
+Environment overrides:
+  KINDLE_HOST, KINDLE_USER, KINDLE_USERSTORE, KINDLE_PHOTOFRAME_DIR,
+  KINDLE_LOCAL_RUNTIME_DIR
 
 Examples:
   tools/sync_photoframe_to_kindle.sh
@@ -58,26 +66,43 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+case "$LOCAL_DIR" in
+  /*) ;;
+  *) LOCAL_DIR="$PWD/$LOCAL_DIR" ;;
+esac
+
 if [ ! -d "$LOCAL_DIR" ]; then
   echo "error: local dir not found: $LOCAL_DIR" >&2
   exit 2
 fi
 
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=5"
+TARGET="${USER}@${HOST}"
+REMOTE_CONFIG_PATH="${REMOTE_DIR%/}/config.sh"
+KEEP_REMOTE_CONFIG=0
 
-echo "Target: ${USER}@${HOST}:${REMOTE_DIR}"
+echo "Target: ${TARGET}:${REMOTE_DIR}"
 echo "Local:  ${LOCAL_DIR}/"
 echo "Mode:   $([ "$DRY_RUN" -eq 1 ] && echo DRY-RUN || echo APPLY)"
-echo "Config: $([ "$WITH_CONFIG" -eq 1 ] && echo 'sync config.sh' || echo 'keep remote config.sh')"
 
 # Ensure we can reach the Kindle and the remote dir exists.
-$SSH "${USER}@${HOST}" "mkdir -p $(shell_quote "$REMOTE_DIR")"
+$SSH "$TARGET" "mkdir -p $(shell_quote "$REMOTE_DIR")"
+
+if [ "$WITH_CONFIG" -eq 0 ] && $SSH "$TARGET" "test -f $(shell_quote "$REMOTE_CONFIG_PATH")"; then
+  KEEP_REMOTE_CONFIG=1
+fi
+
+if [ "$KEEP_REMOTE_CONFIG" -eq 1 ]; then
+  echo "Config: keep remote config.sh"
+else
+  echo "Config: sync config.sh"
+fi
 
 if ! command -v rsync >/dev/null 2>&1; then
   echo "error: rsync not found locally. Install rsync or use scp." >&2
   exit 2
 fi
-if ! $SSH "${USER}@${HOST}" "command -v rsync >/dev/null 2>&1"; then
+if ! $SSH "$TARGET" "command -v rsync >/dev/null 2>&1"; then
   echo "error: rsync not found on Kindle. Install rsync or use scp." >&2
   exit 2
 fi
@@ -107,18 +132,18 @@ EXCLUDES=(
 )
 
 # By default, keep the Kindle's config.sh (it's the user's device config).
-if [ "$WITH_CONFIG" -eq 0 ]; then
+if [ "$KEEP_REMOTE_CONFIG" -eq 1 ]; then
   EXCLUDES+=("--exclude=config.sh")
 fi
 
 echo "Syncing photoframe runtime…"
 rsync -e "$SSH" "${RSYNC_OPTS[@]}" \
   "${EXCLUDES[@]}" \
-  "${LOCAL_DIR}/" "${USER}@${HOST}:${REMOTE_DIR}/"
+  "${LOCAL_DIR}/" "${TARGET}:${REMOTE_DIR}/"
 
 echo "Setting execute bits…"
 if [ "$DRY_RUN" -eq 0 ]; then
-  $SSH "${USER}@${HOST}" "chmod +x $(shell_quote "$REMOTE_DIR")/*.sh 2>/dev/null || true"
+  $SSH "$TARGET" "chmod +x $(shell_quote "$REMOTE_DIR")/*.sh 2>/dev/null || true"
 fi
 
 echo "Done."

@@ -1,112 +1,137 @@
-# Kindle Photo Frame (PW3) — Ops & Maintenance Guide
+# Kindle Photo Frame (PW3)
 
-This repo is a fork of `aesuli/Kindle-Photo-Frame`, adapted to run reliably on a **Kindle Paperwhite 3 (7th gen)** on **5.x firmware** as a low-power e-ink photo frame.
-
-The goal of this README is not “how it worked upstream on a Kindle 4”, but **how _this_ repo is laid out and how to operate it in the future when we’ve forgotten everything**.
+This repo aims to reliably turn a **Kindle Paperwhite 3 (7th gen)** on **5.x firmware** into a low-power e-ink photo frame with revolving photos.
 
 ![Photoframe](photoframe.jpg)
 
-## DISCLAIMER
+## Before You Start
 
-Please note that this repository is for informational purposes only.
-I take no responsibility for any broken/bricked devices if you try to replicate the activity reported here.
-If you choose to jailbreak your devices and install custom software on them it is your sole responsibility for any damages caused which are but not limited to, restricted access to cloud services, device instability, voiding warranties, and device inoperability.
-If you replicate any of the actions reported in this repository you are doing it at your own risk.
+This project assumes your Kindle is already jailbroken and reachable over SSH. Jailbreak steps vary by model and firmware, so please use current community guides for your exact device. Proceed at your own risk; this repo cannot take responsibility for bricked devices, lost service access, or warranty issues.
 
-## TL;DR (What’s installed where on the Kindle)
+## Requirements
 
-Everything lives on the userstore at `/mnt/us` (the USB-visible drive).
+- Jailbroken Kindle Paperwhite 3 (7th gen) on 5.x firmware
+- SSH access as `root`
+- FBInk available at `/usr/local/bin/fbink`
+- Optional: `rsync` on both your computer and the Kindle for delete-aware runtime syncs
 
-- **Photoframe runtime**: `/mnt/us/photoframe/`
+## Quick Start
 
-  - `photoframe.sh`: main event loop (listens to powerd events, rotates photos on timer)
-  - `config.sh`: configuration file (rotation interval, logging, pictures path)
-  - `show.sh`: draws an image full-screen via FBInk
-  - `random_file.sh`: chooses a random file from the pictures directory
-  - `start.sh`: safe start wrapper (avoids duplicates; redirects daemon output)
-  - `stop.sh`: robust stop wrapper (kills orphan instances + listeners)
-  - `photoframe.log`: runtime events (when `LOGGING=1` in config.sh)
-  - `photoframe.daemon.log`: stdout/stderr from the background daemon
+If you already have an `ssh kindle` alias, you can skip the `KINDLE_HOST` export below.
 
-- **Pictures folder**: `/mnt/us/documents/pictures/`
-
-  - Add/remove images here (USB or scp). Changes take effect on next rotation.
-
-- **Scriptlet / KUAL entry** (recommended single toggle):
-  - `/mnt/us/documents/Toggle Photoframe.sh`
-
-## Host SSH setup (“ssh kindle”)
-
-We typically connect via `usbnetwork` or Wi‑Fi SSH. On the Kindle, keys usually live at:
-
-- `/mnt/us/usbnet/etc/authorized_keys`
-
-On your computer, add an SSH config entry so you can just run `ssh kindle`:
-
-```sshconfig
-Host kindle
-  HostName 192.168.15.244
-  User root
-  IdentityFile ~/.ssh/id_ed25519
-  IdentitiesOnly yes
-```
-
-Adjust `HostName` to your Kindle IP (USB networking often uses `192.168.15.244`).
-
-## Installation / Deploy (from this repo to the Kindle)
-
-Copy the photoframe folder to `/mnt/us` and install the Toggle Scriptlet:
+1. Point the helper scripts at your Kindle:
 
 ```bash
-scp -r /Users/carlos/playground/Kindle-Photo-Frame/photoframe root@kindle:/mnt/us/
-scp "/Users/carlos/playground/Kindle-Photo-Frame/Toggle Photoframe.sh" root@kindle:"/mnt/us/documents/Toggle Photoframe.sh"
-ssh root@kindle "chmod +x /mnt/us/photoframe/*.sh '/mnt/us/documents/Toggle Photoframe.sh'"
-ssh root@kindle "mkdir -p /mnt/us/documents/pictures"
+export KINDLE_HOST=192.168.15.244
 ```
 
-### Two handy `scp` commands (copy scripts + copy pictures)
-
-- **Copy the photoframe scripts to the Kindle**: updates `/mnt/us/photoframe/` (the runtime scripts).
+2. Install or redeploy the runtime and Toggle Scriptlet:
 
 ```bash
-scp -r /Users/carlos/playground/Kindle-Photo-Frame/photoframe/ root@kindle:/mnt/us/
+./tools/install_photoframe_to_kindle.sh
 ```
 
-### Recommended: sync photoframe runtime (handles deletions)
-
-Instead of `scp -r`, use the sync helper so removed/renamed files are also removed on the Kindle:
+3. Prepare pictures for the PW3 screen:
 
 ```bash
-./tools/sync_photoframe_to_kindle.sh
+./tools/resize_pictures_for_pw3.sh
 ```
 
-By default this keeps the Kindle’s `/mnt/us/photoframe/config.sh` intact (device-specific). To overwrite config too:
-
-```bash
-./tools/sync_photoframe_to_kindle.sh --with-config
-```
-
-- **Copy your local pictures folder to the Kindle**: updates `/mnt/us/documents/pictures/` (what the frame displays).
-
-```bash
-scp -r /Users/carlos/playground/Kindle-Photo-Frame/pictures/ root@kindle:/mnt/us/documents/
-```
-
-### Recommended: sync pictures (no duplicates; deletes removed files)
-
-Instead of `scp -r`, use the sync helper so the Kindle pictures folder stays an exact mirror of your processed set:
+4. Sync the processed pictures:
 
 ```bash
 ./tools/sync_pictures_to_kindle.sh
 ```
 
-Dry-run (shows what would be deleted/uploaded):
+5. On the Kindle, run **Toggle Photoframe** from KUAL/Scriptlet.
+
+## Connection And Path Defaults
+
+The helper scripts derive local repo paths automatically and use these remote defaults unless you override them with environment variables or CLI flags:
+
+- Host/user: `root@kindle`
+- Kindle userstore: `/mnt/us`
+- Runtime: `/mnt/us/photoframe`
+- Pictures: `/mnt/us/documents/pictures`
+- Scriptlet: `/mnt/us/documents/Toggle Photoframe.sh`
+
+Useful environment overrides:
+
+- `KINDLE_HOST`
+- `KINDLE_USER`
+- `KINDLE_USERSTORE`
+- `KINDLE_PHOTOFRAME_DIR`
+- `KINDLE_PICTURES_DIR`
+- `KINDLE_SCRIPTLET_PATH`
+
+## Optional SSH Config
+
+If you prefer `ssh kindle`, add an SSH config entry like this:
+
+```sshconfig
+Host kindle
+  HostName 192.168.15.244
+  User root
+```
+
+Adjust `HostName` to your Kindle IP or hostname. USB networking often uses `192.168.15.244`.
+
+## What Gets Installed On The Kindle
+
+Everything lives on the userstore at `/mnt/us` (the USB-visible drive).
+
+- **Photoframe runtime**: `/mnt/us/photoframe/`
+  - `photoframe.sh`: main event loop
+  - `config.sh`: configuration file
+  - `show.sh`: draws an image full-screen via FBInk
+  - `random_file.sh`: chooses a random file from the pictures directory
+  - `start.sh`: safe start wrapper
+  - `stop.sh`: robust stop wrapper
+  - `photoframe.log`: runtime log when `LOGGING=1`
+  - `photoframe.daemon.log`: stdout/stderr from the background daemon
+- **Pictures folder**: `/mnt/us/documents/pictures/`
+- **Scriptlet / KUAL entry**: `/mnt/us/documents/Toggle Photoframe.sh`
+
+## Deployment Helpers
+
+First-time install or straightforward redeploy:
+
+```bash
+./tools/install_photoframe_to_kindle.sh
+```
+
+This helper:
+
+- copies `photoframe/` to the Kindle
+- creates the remote pictures directory if needed
+- installs `Toggle Photoframe.sh`
+- sets execute bits on the runtime scripts and scriptlet
+
+Delete-aware runtime sync for later updates (requires `rsync` on both ends):
+
+```bash
+./tools/sync_photoframe_to_kindle.sh
+```
+
+By default this keeps the Kindle's `config.sh` if one already exists. To force the repo version too:
+
+```bash
+./tools/sync_photoframe_to_kindle.sh --with-config
+```
+
+Delete-aware picture sync:
+
+```bash
+./tools/sync_pictures_to_kindle.sh
+```
+
+Dry-run picture sync:
 
 ```bash
 ./tools/sync_pictures_to_kindle.sh --dry-run
 ```
 
-By default it only manages files matching `img_processed_*.jpg`, so it won’t delete unrelated files in `/mnt/us/documents/pictures/`.
+By default the picture sync only manages files matching `img_processed_*.jpg`, so it will not delete unrelated files in the remote pictures folder.
 
 ## Day-to-day usage (no SSH)
 
@@ -165,6 +190,7 @@ PICTURE_DIR="/mnt/us/documents/pictures"
 
 - Set `LOGGING=1` in config.sh to enable, `LOGGING=0` to disable.
 - Logs go to `/mnt/us/photoframe/photoframe.log`.
+- FBInk output goes to `/mnt/us/photoframe/fbink.log`.
 - Daemon stdout/stderr goes to `/mnt/us/photoframe/photoframe.daemon.log`.
 
 ## Debug / troubleshooting quick commands
@@ -178,9 +204,7 @@ ssh kindle "cat /mnt/us/photoframe/config.sh"
 
 ## FBInk (display rendering)
 
-This project assumes FBInk is available at:
-
-- `/usr/local/bin/fbink`
+This project assumes FBInk is installed separately and available at `/usr/local/bin/fbink`.
 
 `show.sh` uses FBInk to draw the current image full screen.
 
@@ -191,7 +215,7 @@ This still works on many devices, but it touches the rootfs (riskier). Treat thi
 
 ## Credits / Upstream
 
-Original project and concept by [Andrea Esuli](https://esuli.it). The upstream README described the original Kindle 4 implementation and the general event-driven approach.
+Original project and concept by [Andrea Esuli](https://esuli.it). The upstream README described the original Kindle 4 implementation and the general event-driven approach that inspired the update methodology for the PW3.
 
 FBInk is by NiLuJe: [NiLuJe/FBInk](https://github.com/NiLuJe/FBInk).
 
@@ -248,71 +272,3 @@ Notes:
     - `*_TONE_MIN`/`*_TONE_MAX` (tone range: lower = darker/more visible; higher = lighter/fainter)
     - `*_SOFTEN` (final blur strength; higher = softer lines)
 - Output filenames include the style tag (e.g. `img_processed_brush_ab12.jpg`) so different styles won't overwrite each other.
-
-## (Historical) Upstream notes
-
-The remainder of the original upstream README is kept below for reference/provenance. Note: the original implementation used RTC wakes which worked on Kindle 4 but **do not work on PW3/5.x firmware**.
-
-### Jailbreak
-
-Running a photoframe software on the the Kindle required to jailbreak it (please read the [DISCLAIMER](#disclaimer) again) and ssh access. I followed [the steps reported here](https://gist.github.com/estysdesu/c90478aac75b732820be6720254aeda7), which are mainly based on [this wiki page](https://wiki.mobileread.com/wiki/Kindle4NTHacking). The part on recovering the root password using [this website](https://www.sven.de/kindle/) was a key information the get ssh/scp access to the device.
-
-### FBInk
-
-The key element of the photoframe is [NiLuJe's FBInk tool](https://github.com/NiLuJe/FBInk), which is able to show almost any image on the eink display. Great work!
-
-I [downloaded the FBInk binaries for Kindle here](https://www.mobileread.com/forums/showthread.php?t=299620).
-Using scp I created a `fbink` subdirectory in the `/mnt/us/` directory on the Kindle.
-I copied the content of the zip file in that `fbink` directory.
-From a ssh console I created a symlink to the executables in the `/usr/local/bin` directory:
-
-```bash
-cd /usr/local/bin
-mntroot rw
-ln -s /mnt/us/fbink/K3/bin/fbink fbink
-ln -s /mnt/us/fbink/K3/bin/fbdepth fbdepth
-mntroot ro
-```
-
-### Photoframe scripts
-
-The photoframe application is just a bunch of shell scripts that:
-
-- listens for the "going to sleep" event
-- selects a random picture from the `picture` folder
-- shows it using FBInk
-- sets a RTC wakeup using for a given time interval
-
-Whenever the Kindle wakes up, the script checks if it is caused by the RTC or not:
-
-- if so, it triggers a picture update following the steps listed before
-- if not, it means that the wakeup come from a human action and no action is taken
-
-I copied the [`photoframe`](photoframe) directory of this repository in the `/mnt/us` directory of the Kindle.
-
-### Picture folder
-
-I created a `picture` folder in the `/mnt/us/documents` directory:
-
-```bash
-cd /mnt/us/documents
-mkdir pictures
-```
-
-The pictures to be shown by Photoframe must be put here.
-
-FBInk is able to show most of jpeg and png images.
-No preprocessing is required, yet I scale down large images to have a longer side of 800 pixel, to reduce the time required to load the image.
-
-Note that the path `/mnt/us/documents` corresponds to the root directory of the Kindle drive shown when connecting it to the computer.
-I load and delete pictures using the USB connection.
-
-Any change made to the content of the `picture` directory is effective at the next picture update, as the script checks the content of the directory every time it changes the picture.
-
-### Update frequency (historical)
-
-The original implementation stored the interval in `delta.txt`. This repo now uses `config.sh` instead.
-
-### Logging (historical)
-
-Logging is controlled by `LOGGING` in `config.sh` (there is no `NO_LOGGING` override).

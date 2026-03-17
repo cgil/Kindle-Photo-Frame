@@ -16,8 +16,11 @@
 
 set -eu
 
-INPUT_DIR="pictures-tmp"
-OUTPUT_DIR="pictures"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)"
+REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd -P)"
+
+INPUT_DIR="${INPUT_DIR:-$REPO_ROOT/pictures-tmp}"
+OUTPUT_DIR="${OUTPUT_DIR:-$REPO_ROOT/pictures}"
 
 TARGET_W=1072
 TARGET_H=1448
@@ -40,8 +43,8 @@ Usage:
 Options:
   --style NAME       Optional style/effect to apply to all images (default: none)
   --list-styles      Print available styles and exit
-  --input-dir DIR    Input directory (default: pictures-tmp)
-  --output-dir DIR   Output directory (default: pictures)
+  --input-dir DIR    Input directory (default: repo-root/pictures-tmp)
+  --output-dir DIR   Output directory (default: repo-root/pictures)
   --hash-len N       Deterministic output ID length in hex chars (default: env HASH_LEN or 4)
   --debug            Print basic decisions per image (same as DEBUG=1)
 
@@ -108,7 +111,7 @@ apply_style_inplace() {
       # Pen-and-ink illustration via OpenCV. Tunable via env vars:
       #   INK_CANNY_LOW=60 INK_CANNY_HIGH=150 INK_KERNEL=3 INK_BLUR=5 INK_SOFTEN=3 INK_TONE=1
       command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found (required for style 'ink')" >&2; exit 2; }
-      python3 "tools/line_ink.py" "$f" "$tmp_style" \
+      python3 "$SCRIPT_DIR/line_ink.py" "$f" "$tmp_style" \
         --canny-low "${INK_CANNY_LOW:-60}" \
         --canny-high "${INK_CANNY_HIGH:-150}" \
         --kernel "${INK_KERNEL:-3}" \
@@ -123,7 +126,7 @@ apply_style_inplace() {
       # Uses a much wider/darker tone range than 'ink' to show actual form/shading.
       # Env overrides: INK_TONE_MIN (default 120), INK_TONE_MAX (default 240).
       command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found (required for style 'ink_wash')" >&2; exit 2; }
-      python3 "tools/line_ink.py" "$f" "$tmp_style" \
+      python3 "$SCRIPT_DIR/line_ink.py" "$f" "$tmp_style" \
         --canny-low "${INK_CANNY_LOW:-60}" \
         --canny-high "${INK_CANNY_HIGH:-150}" \
         --kernel "${INK_KERNEL:-3}" \
@@ -138,7 +141,7 @@ apply_style_inplace() {
       # Uses elliptical kernel for more natural dilation + softer Canny + stronger final blur.
       # Great for nature, animals, portraits. Env overrides work (BRUSH_* prefix).
       command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found (required for style 'brush')" >&2; exit 2; }
-      python3 "tools/line_ink.py" "$f" "$tmp_style" \
+      python3 "$SCRIPT_DIR/line_ink.py" "$f" "$tmp_style" \
         --canny-low "${BRUSH_CANNY_LOW:-70}" \
         --canny-high "${BRUSH_CANNY_HIGH:-140}" \
         --kernel "${BRUSH_KERNEL:-3}" \
@@ -154,7 +157,7 @@ apply_style_inplace() {
       # Uses bilateral filter (edge-preserving smoothing) + CLAHE (local contrast) + subtle grain.
       # Great for faces, buildings, nature. Env overrides: LITHO_* prefix.
       command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found (required for style 'litho')" >&2; exit 2; }
-      python3 "tools/lithograph.py" "$f" "$tmp_style" \
+      python3 "$SCRIPT_DIR/lithograph.py" "$f" "$tmp_style" \
         --bilateral-d "${LITHO_BILATERAL_D:-9}" \
         --bilateral-sigma "${LITHO_BILATERAL_SIGMA:-75}" \
         --clahe-limit "${LITHO_CLAHE_LIMIT:-3.0}" \
