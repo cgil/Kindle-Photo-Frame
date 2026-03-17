@@ -2,7 +2,7 @@
 
 This repo aims to reliably turn a **Kindle Paperwhite 3 (7th gen)** on **5.x firmware** into a low-power e-ink photo frame with revolving photos.
 
-![Photoframe](photoframe.jpg)
+![Photoframe](photoframe-preview.jpg)
 
 ## Before You Start
 
