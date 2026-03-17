@@ -215,7 +215,7 @@ This still works on many devices, but it touches the rootfs (riskier). Treat thi
 
 ## Credits / Upstream
 
-Original project and concept by [Andrea Esuli](https://esuli.it). The upstream README described the original Kindle 4 implementation and the general event-driven approach that inspired the update methodology for the PW3.
+Original project concept was inspired by [Andrea Esuli](https://esuli.it). The upstream README described the original Kindle 4 implementation and the general event-driven approach that inspired the updated methodology for the PW3.
 
 FBInk is by NiLuJe: [NiLuJe/FBInk](https://github.com/NiLuJe/FBInk).
 
